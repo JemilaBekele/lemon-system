@@ -189,6 +189,12 @@ export const navItems: NavItem[] = [
         shortcut: ['p', 'u'],
         permission: 'UPDATE_PRODUCT'
       },
+      {
+        title: 'Barcode Labels',
+        url: '/dashboard/BarcodeLabels',
+        shortcut: ['b', 'l'],
+        permission: 'VIEW_PRODUCT_ALL'
+      },
 
       {
         title: 'Purchase',

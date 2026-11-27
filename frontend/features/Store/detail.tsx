@@ -58,6 +58,8 @@ import {
 } from '@/service/SellStockCorrection';
 import { unlockSellById } from '@/service/Sell';
 import { AlertModal } from '@/components/modal/alert-modal';
+import ScanPackPanel from './ScanPackPanel';
+import { lineLabel, scannedCodesFor, type ScanCounts } from '@/lib/packScan';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -340,6 +342,8 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
     []
   );
   const [deliveryData, setDeliveryData] = useState<DeliveryData>({ items: [] });
+  // Online orders: units scanned per line while packing
+  const [scanCounts, setScanCounts] = useState<ScanCounts>({});
 
   // Stock correction state
   const [open, setOpen] = useState(false);
@@ -1142,6 +1146,25 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
       return;
     }
 
+    // Online order: every unit going out must have been scanned
+    if (allSaleItems?.source === 'ECOMMERCE') {
+      const notScanned = selectedItems
+        .map((itemId) => allSaleItems.items?.find((i) => i.id === itemId))
+        .filter((item): item is ISellItem => !!item)
+        .filter((item) => (scanCounts[item.id] || 0) !== item.quantity);
+      if (notScanned.length > 0) {
+        toast.error(
+          `Scan all items first: ${notScanned
+            .map(
+              (item) =>
+                `${lineLabel(item)} ${scanCounts[item.id] || 0}/${item.quantity}`
+            )
+            .join(', ')}`
+        );
+        return;
+      }
+    }
+
     setDeliveryMode(mode);
     setDeliveryDialog(true);
   };
@@ -1153,9 +1176,15 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
     actionLockRef.current = true;
     setUpdating(true);
     try {
-      const itemsToDeliver = deliveryData.items.filter((item) =>
-        selectedItems.includes(item.itemId)
-      );
+      const isOnlineOrder = allSaleItems?.source === 'ECOMMERCE';
+      const itemsToDeliver = deliveryData.items
+        .filter((item) => selectedItems.includes(item.itemId))
+        .map((item) => {
+          const saleItem = allSaleItems?.items?.find((i) => i.id === item.itemId);
+          return isOnlineOrder && saleItem
+            ? { ...item, scannedCodes: scannedCodesFor(saleItem, scanCounts) }
+            : item;
+        });
 
       const deliveryPayload = {
         items: itemsToDeliver
@@ -1182,6 +1211,7 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
       setRefreshTrigger((prev) => prev + 1);
       setSelectedItems([]);
       setDeliveryData({ items: [] });
+      setScanCounts({});
     } catch (error: any) {
       toast.error(
         error.response?.data?.message ||
@@ -1970,6 +2000,15 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
 
           {allSaleItems.items && allSaleItems.items.length > 0 ? (
             <div className='space-y-6'>
+              {!isImmutable &&
+                allSaleItems.source === 'ECOMMERCE' &&
+                hasUndeliveredItems && (
+                  <ScanPackPanel
+                    items={editableItems}
+                    counts={scanCounts}
+                    onCountsChange={setScanCounts}
+                  />
+                )}
               {!isImmutable && selectedItems.length > 0 && (
                 <Card className='border-green-200 bg-green-50 shadow-lg dark:border-green-900 dark:bg-green-950'>
                   <CardHeader className='pb-3'>

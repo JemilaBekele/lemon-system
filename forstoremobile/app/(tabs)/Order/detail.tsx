@@ -31,6 +31,13 @@ import {
 import { formatMoney } from '@/(utils)/format';
 import AppImage from '@/components/AppImage';
 import SaleCorrections from '@/components/SaleCorrections';
+import ScanPackModal from '@/components/ScanPackModal';
+import {
+  lineLabel,
+  scanProgress,
+  scannedCodesFor,
+  type ScanCounts,
+} from '@/(utils)/packScan';
 
 // Presentation palette (white, black text, orange accent) - same as the sales app
 const C = {
@@ -148,6 +155,9 @@ export default function SellDetailPage() {
   const [batchQuantities, setBatchQuantities] = useState<Record<string, string>>({});
   const [selectedBatches, setSelectedBatches] = useState<SelectedBatches>({});
   const [deliverySuccess, setDeliverySuccess] = useState(false);
+  // Online orders: units scanned per line while packing
+  const [scanCounts, setScanCounts] = useState<ScanCounts>({});
+  const [showScanner, setShowScanner] = useState(false);
 
   // TanStack Query for fetching sell details
   const {
@@ -168,6 +178,8 @@ export default function SellDetailPage() {
   });
 
   const sell = sellData?.sells?.[0];
+  // Online orders are packed by scanning every unit (the server checks it too)
+  const scanRequired = sell?.source === 'ECOMMERCE';
 
   // TanStack Query for fetching available batches
   const {
@@ -208,6 +220,7 @@ export default function SellDetailPage() {
       setShowSuccessModal(true);
       // Clear selected batches
       setSelectedBatches({});
+      setScanCounts({});
     },
     onError: (error: Error) => {
       // e.g. "already delivered" / "changed by another request" / insufficient stock:
@@ -528,6 +541,7 @@ export default function SellDetailPage() {
             batchId: batch.batchId,
             quantity: batch.quantity,
           })),
+          ...(scanRequired && { scannedCodes: scannedCodesFor(item, scanCounts) }),
         });
       }
     });
@@ -546,6 +560,25 @@ export default function SellDetailPage() {
     if (!deliveryData) {
       Alert.alert('Error', 'No batches selected for delivery');
       return;
+    }
+
+    // Online order: every unit going out must have been scanned
+    if (scanRequired) {
+      const notScanned = (sell?.items || [])
+        .filter(item => getSelectedBatchesForItem(item.id).length > 0)
+        .filter(item => (scanCounts[item.id] || 0) !== getTotalSelectedQuantity(item.id))
+        .map(item => `• ${lineLabel(item)}: ${scanCounts[item.id] || 0} of ${getTotalSelectedQuantity(item.id)} scanned`);
+      if (notScanned.length > 0) {
+        Alert.alert(
+          'Scan all items first',
+          `Scan every item you pack before delivery:\n\n${notScanned.join('\n')}`,
+          [
+            { text: 'Scan now', onPress: () => setShowScanner(true) },
+            { text: 'Cancel', style: 'cancel' },
+          ]
+        );
+        return;
+      }
     }
     
     const allItemsAllocated = sell?.items?.every(item => {
@@ -716,6 +749,51 @@ export default function SellDetailPage() {
             </InfoRow>
           </SectionCard>
 
+          {/* Scan check card (online orders still to pack) */}
+          {scanRequired && sell.items?.some(item => item.itemSaleStatus === 'PENDING') ? (() => {
+            const progress = scanProgress(sell.items || [], scanCounts);
+            return (
+              <SectionCard gap={10}>
+                <XStack alignItems="center" gap={10}>
+                  <YStack
+                    width={36}
+                    height={36}
+                    borderRadius={999}
+                    backgroundColor={progress.complete ? '#DCFCE7' : C.accentTint}
+                    alignItems="center"
+                    justifyContent="center"
+                  >
+                    <Ionicons
+                      name={progress.complete ? 'checkmark-done' : 'barcode-outline'}
+                      size={18}
+                      color={progress.complete ? C.success : C.accent}
+                    />
+                  </YStack>
+                  <YStack flex={1}>
+                    <Text color={C.text} fontSize={16} fontWeight="700">
+                      Online order: scan to pack
+                    </Text>
+                    <Text color={progress.complete ? C.success : C.muted} fontSize={13}>
+                      {progress.complete
+                        ? 'All items scanned. You can submit the delivery.'
+                        : `${progress.scanned} of ${progress.needed} items scanned. Wrong items are refused.`}
+                    </Text>
+                  </YStack>
+                </XStack>
+                <Button
+                  size="$4"
+                  {...primaryBtn}
+                  onPress={() => setShowScanner(true)}
+                  icon={<Ionicons name="scan-outline" size={18} color="white" />}
+                >
+                  <Text color="white" fontWeight="700" fontSize={15}>
+                    {progress.scanned > 0 ? 'Continue scanning' : 'Scan items'}
+                  </Text>
+                </Button>
+              </SectionCard>
+            );
+          })() : null}
+
           {/* Items List with Batch Management */}
           <YStack gap={10}>
             <Text color={C.text} fontSize={16} fontWeight="700">
@@ -776,6 +854,27 @@ export default function SellDetailPage() {
                       {formatMoney(item.totalPrice)}
                     </Text>
                   </XStack>
+
+                  {/* Scan check (online orders) */}
+                  {scanRequired && item.itemSaleStatus === 'PENDING' ? (
+                    <XStack justifyContent="space-between" alignItems="center">
+                      <XStack alignItems="center" gap={6}>
+                        <Ionicons
+                          name={(scanCounts[item.id] || 0) >= item.quantity ? 'checkmark-circle' : 'barcode-outline'}
+                          size={16}
+                          color={(scanCounts[item.id] || 0) >= item.quantity ? C.success : C.label}
+                        />
+                        <Text fontSize={13} color={C.label} fontWeight="600">Scanned</Text>
+                      </XStack>
+                      <Text
+                        fontSize={13}
+                        fontWeight="700"
+                        color={(scanCounts[item.id] || 0) >= item.quantity ? C.success : C.label}
+                      >
+                        {scanCounts[item.id] || 0}/{item.quantity}
+                      </Text>
+                    </XStack>
+                  ) : null}
 
                   {/* Batch Allocation Status */}
                   <YStack gap={8} borderTopWidth={1} borderTopColor={C.border} paddingTop={10}>
@@ -1419,6 +1518,16 @@ export default function SellDetailPage() {
           </View>
         </TouchableWithoutFeedback>
       </RNModal>
+      {scanRequired && sell ? (
+        <ScanPackModal
+          visible={showScanner}
+          onClose={() => setShowScanner(false)}
+          items={sell.items || []}
+          counts={scanCounts}
+          onCountsChange={setScanCounts}
+          orderLabel={sell.externalOrderNumber ? `Order ${sell.externalOrderNumber}` : sell.invoiceNo}
+        />
+      ) : null}
     </YStack>
   );
 }

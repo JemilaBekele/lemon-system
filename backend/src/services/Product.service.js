@@ -5,6 +5,7 @@ const prisma = require('./prisma');
 const { runStockTransaction } = require('../utils/stockTransaction');
 const { uploadImage } = require('../utils/upload.util');
 const { getAccessibleLocations } = require('../utils/accessibleLocations');
+const { assignMissingBarcodes } = require('./barcode.service');
 
 // Get Product by ID
 const getProductById = async (id) => {
@@ -1342,6 +1343,9 @@ const createProduct = async (productBody, files) => {
     return completeProduct;
   });
 
+  // Barcodes: for each variant, or for the product when it has none
+  await assignMissingBarcodes(result.id);
+
   console.log('=== CREATE PRODUCT SERVICE END ===');
   return { product: result };
 };
@@ -2143,6 +2147,9 @@ const updateProduct = async (id, updateBody, files) => {
     console.log('Product updated successfully with ID:', product.id);
     return product;
   });
+
+  // Variants added or removed: barcodes follow what is sold
+  await assignMissingBarcodes(id);
 
   console.log('=== UPDATE PRODUCT SERVICE END ===');
   return updatedProduct;

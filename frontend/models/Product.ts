@@ -25,6 +25,7 @@ export interface ISubProduct {
   name: string;
   imageUrl: string;
   subProductCode: string;
+  barcode?: string | null; // scanned when packing, printed on its label
   productId: string;
 
   isActive: boolean;
@@ -42,6 +43,7 @@ export interface IProduct {
   imageUrl?: string;
 
   productCode: string;
+  barcode?: string | null; // scanned when packing, printed on its label
   generic?: string;
   name: string;
   description?: string;

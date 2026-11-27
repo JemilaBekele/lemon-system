@@ -22,7 +22,8 @@
       "predictiveBackGestureEnabled": false,
       "package": "com.jemila_bekele.stock",
       "permissions": [
-        "VIBRATE"
+        "VIBRATE",
+        "CAMERA"
       ]
     },
     "web": {
@@ -55,7 +56,14 @@
       ],
       "expo-font",
       "expo-secure-store",
-      "expo-audio"
+      "expo-audio",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "The camera scans product barcodes when packing orders.",
+          "recordAudioAndroid": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

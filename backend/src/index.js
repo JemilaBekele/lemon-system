@@ -8,6 +8,7 @@ const exitHandler = require('./config/exitHandler');
 // Add this import
 // const startInvoiceCron = require('./lib/corn'); // ✅ Adjust path
 const socket = require('./socket/s'); // Import the socket module
+const { assignMissingBarcodes } = require('./services/barcode.service');
 // Example: handle unexpected errors
 
 // const unExpectedErrorHandler = (server) => {
@@ -27,6 +28,15 @@ const startServer = async () => {
     // Initialize system (roles, \, admin user)
     await SystemInitializer.initialize();
     logger.info('System initialization completed successfully');
+
+    // Every product and variant needs a barcode for the packing check
+    assignMissingBarcodes()
+      .then(
+        (n) => n && logger.info(`Assigned barcodes to ${n} products/variants`),
+      )
+      .catch((err) =>
+        logger.error(`Assigning barcodes failed: ${err.message}`),
+      );
 
     const httpServer = http.createServer(app);
     socket.init(httpServer);

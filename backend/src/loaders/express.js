@@ -35,6 +35,7 @@ const SellStockCorrRouter = require('../routes/SellStockCorrect.route');
 const ReportRouter = require('../routes/Report.route');
 const InventoryDashboardRouter = require('../routes/inventorydashboard.route');
 const IntegrationRouter = require('../routes/integration.route');
+const BarcodeRouter = require('../routes/barcode.route');
 const { errorHandler, errorConverter } = require('../middlewares/error');
 const ApiError = require('../utils/ApiError');
 const morgan = require('../config/morgan');
@@ -127,6 +128,7 @@ module.exports = async (app) => {
 
   app.use(UnitOfMeasureRouter);
   app.use(ProductRouter);
+  app.use(BarcodeRouter);
   app.use(purchaseRouter);
   app.use(transferRourer);
   app.use(stockcorrectionRouter);

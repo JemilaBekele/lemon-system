@@ -24,6 +24,8 @@ export interface DeliveryBatch {
 export interface DeliveryItem {
   itemId: string;
   batches: DeliveryBatch[];
+  // Online orders: the barcode of every unit scanned while packing
+  scannedCodes?: string[];
 }
 
 export interface DeliveryData {
@@ -85,6 +87,7 @@ export interface SubProduct {
   subProductCode?: string;
   sellPrice?: number | null;
   imageUrl?: string;
+  barcode?: string | null;
 }
 
 // Add Product interface
@@ -96,6 +99,7 @@ export interface Product {
   price?: number;
   image?: string;
   imageUrl?: string;
+  barcode?: string | null;
 }
 
 export interface SellItemBatch {
@@ -159,6 +163,10 @@ export interface Sell {
 
   notes?: string;
   saleDate: string;
+
+  // ECOMMERCE = an online order: packed by scanning every item
+  source?: 'STOCK' | 'ECOMMERCE';
+  externalOrderNumber?: string | null;
 
   createdById?: string;
   createdBy?: User;

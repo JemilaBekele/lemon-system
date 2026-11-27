@@ -365,6 +365,8 @@ model Product {
   id            String         @id @default(uuid()) @map("_id") @db.Char(36)
 
   productCode   String         @unique                       // e.g., PRD001
+  // Scanned when packing (printed on its label); generated, or a factory barcode
+  barcode       String?        @unique @db.VarChar(64)
   name          String
   generic           String?
   description   String?
@@ -408,6 +410,8 @@ model SubProduct {
 
   name      String  
   subProductCode   String         @unique                       // e.g., PRD001              // Sub-product name (e.g. Small, Large, Vanilla)
+  // Scanned when packing (printed on its label); generated, or a factory barcode
+  barcode   String?  @unique @db.VarChar(64)
   imageUrl String                     // Image of the sub-product
   sellPrice       Decimal?        @db.Decimal(14, 2)
   // Price shown and charged in the e-commerce shop (null = not set yet)

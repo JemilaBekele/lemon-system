@@ -42,6 +42,10 @@ export interface ISell {
   notes?: string;
   saleDate: string; // ISO string date
 
+  // ECOMMERCE = an online order: packed by scanning every item
+  source?: 'STOCK' | 'ECOMMERCE';
+  externalOrderNumber?: string | null;
+
   createdById?: string;
   createdBy?: IEmployee;
 

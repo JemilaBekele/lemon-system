@@ -4,6 +4,7 @@ const { getIO } = require('../socket/s');
 const ApiError = require('../utils/ApiError');
 const prisma = require('./prisma');
 const { runStockTransaction } = require('../utils/stockTransaction');
+const { verifyDeliveryScans } = require('./barcode.service');
 const {
   getAccessibleLocations,
   getShopNotificationRecipients,
@@ -77,30 +78,22 @@ const getSellByIdByuser = async (id, userId = null) => {
     select: { locked: true, lockedAt: true },
   });
 
-  // If record is unlocked (false), check time validity
+  // If record is unlocked (false), lock it when lockedAt is missing or older
+  // than 20 minutes. Keep going afterwards: the caller still needs the sale
+  // with its items (returning the bare update showed an empty sale the first
+  // time the store app opened it).
   if (existingSell && existingSell.locked === false) {
-    // Case 1: lockedAt is missing → lock immediately
-    if (!existingSell.lockedAt) {
-      return prisma.sell.update({
-        where: { id },
-        data: {
-          locked: true,
-          lockedAt: new Date(),
-        },
-      });
-    }
-
-    // Case 2: lockedAt exists → check 20 minutes rule
     const twentyMinutesAgo = new Date(Date.now() - 20 * 60 * 1000);
-
-    if (existingSell.lockedAt < twentyMinutesAgo) {
-      return prisma.sell.update({
+    if (!existingSell.lockedAt || existingSell.lockedAt < twentyMinutesAgo) {
+      const locked = await prisma.sell.update({
         where: { id },
         data: {
           locked: true,
           lockedAt: new Date(),
         },
+        select: { locked: true, lockedAt: true },
       });
+      if (sell) Object.assign(sell, locked);
     }
   }
 
@@ -1653,6 +1646,11 @@ const completeSaleDelivery = async (saleId, deliveryData, userId) => {
     );
   }
 
+  // Online orders are packed by scanning: each unit must have been scanned
+  // with its line's barcode, so a look-alike item can't go out by mistake
+  const scanChecked = sell.source === 'ECOMMERCE';
+  if (scanChecked) verifyDeliveryScans(deliveryData.items, sell.items);
+
   return runStockTransaction(async (tx) => {
     // Compare-and-set on the sale row first: re-checks the status atomically
     // and locks the row, so a concurrent cancel/status change cannot slip in.
@@ -1665,6 +1663,20 @@ const completeSaleDelivery = async (saleId, deliveryData, userId) => {
         httpStatus.BAD_REQUEST,
         'Sale is no longer APPROVED or PARTIALLY_DELIVERED and cannot be delivered',
       );
+    }
+    if (scanChecked) {
+      const units = deliveryData.items.reduce(
+        (sum, i) => sum + (i.scannedCodes ? i.scannedCodes.length : 0),
+        0,
+      );
+      const orderRef = sell.externalOrderNumber || sell.invoiceNo;
+      const lines = deliveryData.items.length;
+      await tx.log.create({
+        data: {
+          action: `Packed online order ${orderRef} by scan: ${lines} line(s), ${units} unit(s) scanned`,
+          userId,
+        },
+      });
     }
 
     // Get all unit of measures for the sale items
