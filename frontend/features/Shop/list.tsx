@@ -38,7 +38,9 @@ import {
   TableHeader,
   TableRow
 } from '@/components/ui/table';
-import { getProductByShops } from '@/service/Product';
+import { getProductById, getProductByShops } from '@/service/Product';
+import { lookupBarcode } from '@/service/barcode';
+import PosScanBar, { type ScanFeedback, type ScanMode } from './PosScanBar';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from 'sonner';
 import SelectReac from 'react-select';
@@ -1795,10 +1797,18 @@ export const ProductSearch = ({
     if (searchFilters.productName) {
       filtered = filtered.filter((product) => {
         const searchTerm = searchFilters.productName.toLowerCase();
+        const exact = searchFilters.productName.trim();
         return (
           product.name.toLowerCase().includes(searchTerm) ||
           product.productCode.toLowerCase().includes(searchTerm) ||
-          (product.generic && product.generic.toLowerCase().includes(searchTerm))
+          (product.generic && product.generic.toLowerCase().includes(searchTerm)) ||
+          // A scanned barcode, or a variant's code
+          product.barcode === exact ||
+          (product.subProducts || []).some(
+            (sp: ISubProduct) =>
+              sp.barcode === exact ||
+              sp.subProductCode?.toLowerCase().includes(searchTerm)
+          )
         );
       });
     }
@@ -1974,6 +1984,86 @@ export const ProductSearch = ({
     setCartItems([]);
   };
 
+  // Scanner: "add" puts the item in the cart (one more per scan once it is
+  // there; the first time the shop and price are chosen in the usual window),
+  // "lookup" opens that window to see stock and prices
+  const handleScan = async (
+    code: string,
+    mode: ScanMode
+  ): Promise<ScanFeedback> => {
+    let found;
+    try {
+      found = await lookupBarcode(code);
+    } catch {
+      return { tone: 'bad', text: 'Could not check the barcode. Scan again.' };
+    }
+    if (!found) {
+      return { tone: 'bad', text: `Unknown barcode ${code}: no product has it.` };
+    }
+    const label = found.subProduct
+      ? `${found.product.name} (${found.subProduct.name})`
+      : found.product.name;
+
+    let product: IProduct | undefined = products.find(
+      (p: IProduct) => p.id === found.product.id
+    );
+    if (
+      !product ||
+      (found.subProduct &&
+        !product.subProducts?.some((sp) => sp.id === found.subProduct?.id))
+    ) {
+      try {
+        product = await getProductById(found.product.id);
+      } catch {
+        return { tone: 'bad', text: `Could not open ${label}. Scan again.` };
+      }
+    }
+    if (!product) {
+      return { tone: 'bad', text: `Could not open ${label}. Scan again.` };
+    }
+    const subProduct: ISubProduct | null = found.subProduct
+      ? product.subProducts?.find((sp) => sp.id === found.subProduct?.id) ??
+        ({
+          id: found.subProduct.id,
+          name: found.subProduct.name,
+          subProductCode: found.subProduct.subProductCode ?? '',
+          productId: product.id
+        } as ISubProduct)
+      : null;
+
+    if (mode === 'add') {
+      const line = cartItems.find(
+        (item) =>
+          item.product.id === product.id &&
+          (item.subProduct?.id ?? null) === (subProduct?.id ?? null)
+      );
+      if (line) {
+        if (line.quantity >= line.availableQuantity) {
+          return {
+            tone: 'bad',
+            text: `${label}: all ${line.availableQuantity} in stock at ${line.shop.name} are already in the cart.`
+          };
+        }
+        handleUpdateQuantity(line.id, line.quantity + 1);
+        return {
+          tone: 'ok',
+          text: `✓ ${label}: ${line.quantity + 1} in the cart`
+        };
+      }
+    }
+
+    setSelectedProduct(product);
+    setSelectedSubProduct(subProduct);
+    setIsShopModalOpen(true);
+    return {
+      tone: 'info',
+      text:
+        mode === 'add'
+          ? `${label}: choose the shop and price, then add. Each next scan adds one more.`
+          : `${label}: stock and prices are open.`
+    };
+  };
+
   const handleCloseShopModal = () => {
     setIsShopModalOpen(false);
     setSelectedProduct(null);
@@ -1989,6 +2079,11 @@ export const ProductSearch = ({
   return (
     <div className='flex flex-col space-y-6 lg:flex-row lg:space-y-0 lg:space-x-6'>
       <div className='flex-1 space-y-4 sm:space-y-6'>
+        <PosScanBar
+          onScan={handleScan}
+          active={!isShopModalOpen && !isSubProductModalOpen}
+        />
+
         {/* Search Filters */}
         <div className='w-full rounded-lg p-4 shadow-md sm:p-6'>
           <h2 className='mb-3 text-xl font-bold sm:mb-4 sm:text-2xl'>

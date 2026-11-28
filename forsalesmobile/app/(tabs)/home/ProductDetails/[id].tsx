@@ -465,7 +465,10 @@ const ProductDetailScreen = () => {
   const [selectedShopForModal, setSelectedShopForModal] = useState<SelectedShopInfo | null>(null);
   const [selectedPriceOption, setSelectedPriceOption] = useState<PriceOption | null>(null);
   const [showPriceModal, setShowPriceModal] = useState(false);
-  const [selectedSubProductId, setSelectedSubProductId] = useState<string | null>(null);
+  // Opened from a barcode scan: start on the scanned variant
+  const [selectedSubProductId, setSelectedSubProductId] = useState<string | null>(
+    typeof params.subProductId === 'string' && params.subProductId ? params.subProductId : null,
+  );
 
   // Product-level stock, plus the list of variants (sub-products)
   const {

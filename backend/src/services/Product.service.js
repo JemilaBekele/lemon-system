@@ -975,34 +975,24 @@ const replaceSubProductPrices = async (tx, productId, subProductId, prices) => {
   }
 };
 
+// Product codes: P0001, P0002, ... (more digits after P9999)
+const formatCodeNumber = (n) => String(n).padStart(4, '0');
+
+/** The next free product code after the highest P number in use. */
 const generateUniqueProductCode = async () => {
-  const prefix = 'PROD'; // You can customize this prefix
-  const maxAttempts = 10;
-  let productCode;
-
-  // Generate multiple codes at once and check them in a single query
-  const codeAttempts = Array.from({ length: maxAttempts }, () => {
-    const randomNumber = Math.floor(10000 + Math.random() * 90000); // 5-digit random number
-    return `${prefix}-${randomNumber}`;
+  const codes = await prisma.product.findMany({
+    where: { productCode: { startsWith: 'P' } },
+    select: { productCode: true },
   });
-
-  // Check all codes at once
-  const existingProducts = await Promise.all(
-    codeAttempts.map((code) => getProductByCode(code)),
-  );
-
-  // Find the first unique code
-  const uniqueCodeIndex = existingProducts.findIndex((product) => !product);
-
-  if (uniqueCodeIndex !== -1) {
-    productCode = codeAttempts[uniqueCodeIndex];
-  } else {
-    // Fallback: use timestamp for uniqueness
-    const timestamp = Date.now();
-    productCode = `${prefix}-${timestamp}`;
+  const highest = codes.reduce((max, { productCode }) => {
+    const m = /^P(\d+)$/.exec(productCode);
+    return m ? Math.max(max, Number(m[1])) : max;
+  }, 0);
+  for (let n = highest + 1; ; n += 1) {
+    const productCode = `P${formatCodeNumber(n)}`;
+    // eslint-disable-next-line no-await-in-loop
+    if (!(await getProductByCode(productCode))) return productCode;
   }
-
-  return productCode;
 };
 const getProductByName = async (productName) => {
   if (!productName || productName.trim() === '') {
@@ -1017,64 +1007,16 @@ const getProductByName = async (productName) => {
     },
   });
 };
+// Variant codes: the product's code + S number, e.g. P0009-S0001
 const generateUniqueSubProductCode = async (baseProductCode, index = 0) => {
-  console.log(
-    `Generating subproduct code from base: ${baseProductCode}, index: ${index}`,
-  );
-
-  // Extract just the prefix (e.g., "PROD" from "PROD-30147")
-  let prefix = 'SUB'; // Default prefix
-
-  if (baseProductCode) {
-    // Try to extract prefix before the first dash
-    const dashIndex = baseProductCode.indexOf('-');
-    if (dashIndex > 0) {
-      prefix = baseProductCode.substring(0, dashIndex);
-    } else {
-      // If no dash, use the whole code as prefix
-      prefix = baseProductCode;
-    }
-  }
-
-  // Start with base code like PROD-30147-SUB-001
-  const baseSuffix = `${baseProductCode}-SUB-${String(index + 1).padStart(
-    3,
-    '0',
-  )}`;
-  let subProductCode = baseSuffix;
-  let counter = 1;
-
-  // Keep trying until we find a unique code
-  while (true) {
-    try {
-      // Check if code already exists
-      const existing = await prisma.subProduct.findUnique({
-        where: { subProductCode },
-      });
-
-      if (!existing) {
-        // Code is available
-        console.log(`Generated unique subproduct code: ${subProductCode}`);
-        return subProductCode;
-      }
-
-      // If code exists, try a different variation
-      console.log(
-        `Subproduct code ${subProductCode} already exists, trying alternative...`,
-      );
-      subProductCode = `${baseSuffix}-${counter}`;
-      counter++;
-    } catch (error) {
-      console.error('Error checking subproduct code:', error);
-      // Fallback: use timestamp-based code
-      const timestamp = Date.now().toString().slice(-6);
-      subProductCode = `${prefix}-SUB-${timestamp}-${String(index + 1).padStart(
-        3,
-        '0',
-      )}`;
-      console.log(`Using fallback code: ${subProductCode}`);
-      return subProductCode;
-    }
+  for (let n = index + 1; ; n += 1) {
+    const subProductCode = `${baseProductCode}-S${formatCodeNumber(n)}`;
+    // eslint-disable-next-line no-await-in-loop
+    const existing = await prisma.subProduct.findUnique({
+      where: { subProductCode },
+      select: { id: true },
+    });
+    if (!existing) return subProductCode;
   }
 };
 const createProduct = async (productBody, files) => {
@@ -3207,6 +3149,7 @@ function processProductResults(products) {
       product: {
         id: product.id,
         productCode: product.productCode,
+        barcode: product.barcode,
         name: product.name,
         generic: product.generic,
         description: product.description,
@@ -3217,6 +3160,8 @@ function processProductResults(products) {
         imageUrl: product.imageUrl,
         isActive: product.isActive,
         additionalPrices,
+        subProducts: product.subProducts || [],
+        subProductCount: product.subProducts?.length || 0,
       },
       // Removed batches array from here
     };
@@ -3337,6 +3282,18 @@ const searchProducts = async (
       }),
     },
     include: {
+      subProducts: {
+        where: { isActive: true },
+        orderBy: { name: 'asc' },
+        select: {
+          id: true,
+          name: true,
+          imageUrl: true,
+          subProductCode: true,
+          barcode: true,
+          sellPrice: true,
+        },
+      },
       category: true,
       subCategory: true,
       unitOfMeasure: true,
@@ -3404,7 +3361,27 @@ const searchProducts = async (
   // Manual case-insensitive filtering with multiple field support
   const searchTermLower = searchTerm.toLowerCase().trim();
 
+  // A scanned barcode or a variant code finds its product (variants have
+  // their own barcodes and codes)
+  const variantHits = await prisma.subProduct.findMany({
+    where: {
+      OR: [
+        { barcode: searchTerm.trim() },
+        { subProductCode: { contains: searchTerm.trim() } },
+      ],
+    },
+    select: { productId: true },
+  });
+  const variantProductIds = new Set(variantHits.map((v) => v.productId));
+
   const filteredProducts = allProducts.filter((product) => {
+    if (
+      variantProductIds.has(product.id) ||
+      (product.barcode && product.barcode === searchTerm.trim())
+    ) {
+      return true;
+    }
+
     // Check product name
     const nameMatch = product.name.toLowerCase().includes(searchTermLower);
 
@@ -3662,6 +3639,7 @@ const getTopSellingProducts = async (
             name: true,
             imageUrl: true,
             subProductCode: true,
+            barcode: true,
           },
         },
         AdditionalPrice: {
@@ -3736,6 +3714,7 @@ const getTopSellingProducts = async (
       const finalProduct = {
         id: product.id,
         productCode: product.productCode,
+        barcode: product.barcode,
         name: product.name,
         generic: product.generic,
         description: product.description,
@@ -3794,6 +3773,7 @@ const getTopSellingProducts = async (
           name: true,
           imageUrl: true,
           subProductCode: true,
+          barcode: true,
         },
       },
       unitOfMeasure: true,
@@ -3871,6 +3851,7 @@ const getTopSellingProducts = async (
     const finalProduct = {
       id: product.id,
       productCode: product.productCode,
+      barcode: product.barcode,
       name: product.name,
       generic: product.generic,
       description: product.description,

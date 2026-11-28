@@ -155,7 +155,7 @@ export default function SellDetailPage() {
   const [batchQuantities, setBatchQuantities] = useState<Record<string, string>>({});
   const [selectedBatches, setSelectedBatches] = useState<SelectedBatches>({});
   const [deliverySuccess, setDeliverySuccess] = useState(false);
-  // Online orders: units scanned per line while packing
+  // Units scanned per line while packing
   const [scanCounts, setScanCounts] = useState<ScanCounts>({});
   const [showScanner, setShowScanner] = useState(false);
 
@@ -178,8 +178,9 @@ export default function SellDetailPage() {
   });
 
   const sell = sellData?.sells?.[0];
-  // Online orders are packed by scanning every unit (the server checks it too)
-  const scanRequired = sell?.source === 'ECOMMERCE';
+  // Every sale (online and shop) is packed by scanning every unit; the
+  // server checks it too
+  const scanRequired = !!sell;
 
   // TanStack Query for fetching available batches
   const {
@@ -562,7 +563,7 @@ export default function SellDetailPage() {
       return;
     }
 
-    // Online order: every unit going out must have been scanned
+    // Every unit going out must have been scanned
     if (scanRequired) {
       const notScanned = (sell?.items || [])
         .filter(item => getSelectedBatchesForItem(item.id).length > 0)
@@ -749,7 +750,7 @@ export default function SellDetailPage() {
             </InfoRow>
           </SectionCard>
 
-          {/* Scan check card (online orders still to pack) */}
+          {/* Scan check card (items still to pack) */}
           {scanRequired && sell.items?.some(item => item.itemSaleStatus === 'PENDING') ? (() => {
             const progress = scanProgress(sell.items || [], scanCounts);
             return (
@@ -771,7 +772,7 @@ export default function SellDetailPage() {
                   </YStack>
                   <YStack flex={1}>
                     <Text color={C.text} fontSize={16} fontWeight="700">
-                      Online order: scan to pack
+                      {sell.source === 'ECOMMERCE' ? 'Online order: scan to pack' : 'Scan to pack'}
                     </Text>
                     <Text color={progress.complete ? C.success : C.muted} fontSize={13}>
                       {progress.complete
@@ -855,7 +856,7 @@ export default function SellDetailPage() {
                     </Text>
                   </XStack>
 
-                  {/* Scan check (online orders) */}
+                  {/* Scan check */}
                   {scanRequired && item.itemSaleStatus === 'PENDING' ? (
                     <XStack justifyContent="space-between" alignItems="center">
                       <XStack alignItems="center" gap={6}>

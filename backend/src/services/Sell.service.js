@@ -1646,10 +1646,10 @@ const completeSaleDelivery = async (saleId, deliveryData, userId) => {
     );
   }
 
-  // Online orders are packed by scanning: each unit must have been scanned
-  // with its line's barcode, so a look-alike item can't go out by mistake
-  const scanChecked = sell.source === 'ECOMMERCE';
-  if (scanChecked) verifyDeliveryScans(deliveryData.items, sell.items);
+  // Every sale is packed by scanning (online orders and shop sales): each
+  // unit must have been scanned with its line's barcode, so a look-alike item
+  // can't go out by mistake
+  verifyDeliveryScans(deliveryData.items, sell.items);
 
   return runStockTransaction(async (tx) => {
     // Compare-and-set on the sale row first: re-checks the status atomically
@@ -1664,20 +1664,20 @@ const completeSaleDelivery = async (saleId, deliveryData, userId) => {
         'Sale is no longer APPROVED or PARTIALLY_DELIVERED and cannot be delivered',
       );
     }
-    if (scanChecked) {
-      const units = deliveryData.items.reduce(
-        (sum, i) => sum + (i.scannedCodes ? i.scannedCodes.length : 0),
-        0,
-      );
-      const orderRef = sell.externalOrderNumber || sell.invoiceNo;
-      const lines = deliveryData.items.length;
-      await tx.log.create({
-        data: {
-          action: `Packed online order ${orderRef} by scan: ${lines} line(s), ${units} unit(s) scanned`,
-          userId,
-        },
-      });
-    }
+    const units = deliveryData.items.reduce(
+      (sum, i) => sum + (i.scannedCodes ? i.scannedCodes.length : 0),
+      0,
+    );
+    const orderRef =
+      sell.source === 'ECOMMERCE'
+        ? `online order ${sell.externalOrderNumber || sell.invoiceNo}`
+        : `sale ${sell.invoiceNo}`;
+    await tx.log.create({
+      data: {
+        action: `Packed ${orderRef} by scan: ${deliveryData.items.length} line(s), ${units} unit(s) scanned`,
+        userId,
+      },
+    });
 
     // Get all unit of measures for the sale items
     const unitOfMeasureIds = sell.items.map((item) => item.unitOfMeasureId);

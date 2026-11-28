@@ -368,7 +368,7 @@ const downloadTemplate = async () => {
         (p.batches || []).map((b) => normalizeValue(b.batchNumber)),
       ),
     );
-    // A batch number that is not used yet, e.g. PRS009-SUB-001-B01
+    // A batch number that is not used yet, e.g. P0009-S0001-B01
     const newBatchNumber = (base: string) => {
       for (let n = 1; ; n += 1) {
         const number = `${base}-B${String(n).padStart(2, "0")}`;

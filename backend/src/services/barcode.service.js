@@ -9,12 +9,12 @@ const prisma = require('./prisma');
 // Generated codes are EAN-13 in the "in-store" range (they start with 2), so
 // any scanner reads them and they never clash with a manufacturer's barcode:
 //
-//   2 | 000006 | 00003 | check      e.g. PRS006-SUB-003 -> 2 000006 00003 x
+//   2 | 000009 | 00001 | check      e.g. P0009-S0001 -> 2 000009 00001 x
 //     product   variant              (variant 00000 = product without variants)
 //
-// The product's number is the digits of its product code, the variant's the
-// number after "SUB-" in its code. If that code is already taken (two codes
-// with the same digits, like PR001 and PRS001), the variant part becomes
+// The product's number is the digits of its code (P0009 -> 9), the variant's
+// the number after "-S" in its code (P0009-S0001 -> 1). If that barcode is
+// already taken (two codes with the same digits), the variant part becomes
 // 5xxxx. A factory barcode can replace a generated one.
 
 const BARCODE_RE = /^[0-9A-Za-z\-_.]{4,64}$/;
@@ -47,11 +47,15 @@ const productNumber = (productCode) => {
   return digits.slice(-6).padStart(6, '0');
 };
 
-/** The variant number: the digits after "SUB-" in its code, 5 at most. */
+/**
+ * The variant number: the digits after "-S" in its code (P0009-S0001), or
+ * after "SUB-" in older codes (PRS009-SUB-001). 5 digits at most.
+ */
 const variantNumber = (subProductCode) => {
-  const code = String(subProductCode ?? '');
-  const at = code.toUpperCase().lastIndexOf('SUB-');
-  const digits = (at >= 0 ? code.slice(at + 4) : '').replace(/\D/g, '');
+  const matches = [
+    ...String(subProductCode ?? '').matchAll(/-S(?:UB-)?(\d+)/gi),
+  ];
+  const digits = matches.length ? matches[matches.length - 1][1] : '';
   const n = Number(digits.slice(-5) || 0);
   return n > 0 && n < 50000 ? String(n).padStart(5, '0') : null;
 };

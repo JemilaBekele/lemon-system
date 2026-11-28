@@ -687,6 +687,139 @@ const addItemToCart = async (cartId, itemData, userId) => {
   };
 };
 
+/**
+ * Shop sales: a scanned barcode adds one unit to the user's open cart.
+ * The shop is the user's shop with stock left (or `shopId`); the price is the
+ * one already on that cart line, else the item's only price. When the user
+ * must choose (several shops or several prices) nothing is added and the
+ * choices come back, so the app can open the item to choose there.
+ */
+const scanToCart = async (userId, { code, shopId, priceOptionId } = {}) => {
+  // Loaded here: Product.service is large and not needed by other cart calls
+  // eslint-disable-next-line global-require
+  const { lookupBarcode } = require('./barcode.service');
+  // eslint-disable-next-line global-require
+  const productService = require('./Product.service');
+
+  const found = await lookupBarcode(code);
+  if (!found) {
+    throw new ApiError(
+      httpStatus.NOT_FOUND,
+      `No product has barcode ${String(code ?? '').trim()}`,
+    );
+  }
+  const { product, subProduct } = found;
+  const item = {
+    productId: product.id,
+    subProductId: subProduct?.id || null,
+    name: product.name,
+    variantName: subProduct?.name || null,
+    code: subProduct?.subProductCode || product.productCode,
+    barcode: subProduct?.barcode || product.barcode,
+    imageUrl: subProduct?.imageUrl || product.imageUrl || null,
+  };
+  if (!product.isActive) {
+    throw new ApiError(httpStatus.BAD_REQUEST, `${product.name} is not active`);
+  }
+
+  const locations = await getAccessibleLocations(userId);
+  if (!locations || locations.shopIds.length === 0) {
+    throw new ApiError(httpStatus.FORBIDDEN, 'You have no shop to sell from');
+  }
+  const stock = await productService.getProductBatchesByShops(
+    product.id,
+    item.subProductId,
+    locations.shopIds,
+  );
+  const cart = await getCartByUserId(userId);
+  const lineFor = (sid) =>
+    cart?.items?.find(
+      (l) =>
+        l.productId === item.productId &&
+        (l.subProductId || null) === item.subProductId &&
+        l.shopId === sid,
+    );
+
+  // Stock left per shop after what is already in the cart
+  const shops = (stock.shops || [])
+    .filter((sh) => !shopId || sh.shopId === shopId)
+    .map((sh) => ({
+      shopId: sh.shopId,
+      shopName: sh.shopName,
+      inCart: lineFor(sh.shopId)?.quantity || 0,
+      available: sh.quantity - (lineFor(sh.shopId)?.quantity || 0),
+      basePrice: sh.basePrice == null ? null : Number(sh.basePrice),
+      priceOptions: (sh.additionalPrices || [])
+        .filter((ap) => Number(ap.price) > 0)
+        .map((ap) => ({
+          id: ap.id,
+          label: ap.label,
+          price: Number(ap.price),
+        })),
+    }));
+  const label = item.variantName
+    ? `${item.name} (${item.variantName})`
+    : item.name;
+  const withStock = shops.filter((sh) => sh.available > 0);
+  if (withStock.length === 0) {
+    const inCart = shops.reduce((sum, sh) => sum + sh.inCart, 0);
+    throw new ApiError(
+      httpStatus.CONFLICT,
+      inCart > 0
+        ? `${label}: all ${inCart} in stock are already in the cart`
+        : `${label} is out of stock in your shop`,
+    );
+  }
+
+  // Already in the cart from one of these shops: keep adding there
+  const inCartShops = withStock.filter((sh) => sh.inCart > 0);
+  let shop = null;
+  if (withStock.length === 1) [shop] = withStock;
+  else if (inCartShops.length === 1) [shop] = inCartShops;
+  if (!shop) {
+    return { status: 'choose', reason: 'shop', item, shops: withStock };
+  }
+
+  const line = lineFor(shop.shopId);
+  let unitPrice;
+  if (line) {
+    unitPrice = Number(line.unitPrice);
+  } else if (priceOptionId) {
+    const option = shop.priceOptions.find((o) => o.id === priceOptionId);
+    if (!option) {
+      throw new ApiError(httpStatus.BAD_REQUEST, 'Unknown price option');
+    }
+    unitPrice = option.price;
+  } else if (shop.priceOptions.length === 1) {
+    unitPrice = shop.priceOptions[0].price;
+  } else if (shop.priceOptions.length === 0 && shop.basePrice > 0) {
+    unitPrice = shop.basePrice;
+  } else {
+    return { status: 'choose', reason: 'price', item, shops: [shop] };
+  }
+
+  const { cartItem } = await addItemToCart(
+    cart?.id,
+    {
+      productId: item.productId,
+      subProductId: item.subProductId || undefined,
+      shopId: shop.shopId,
+      quantity: 1,
+      unitPrice,
+    },
+    userId,
+  );
+  return {
+    status: 'added',
+    item,
+    shop: { shopId: shop.shopId, shopName: shop.shopName },
+    unitPrice,
+    quantityInCart: cartItem.quantity,
+    available: shop.available - 1,
+    cartItemId: cartItem.id,
+  };
+};
+
 // Update cart item
 const updateCartItem = async (cartItemId, updateData) => {
   const cartItem = await prisma.cartItem.findUnique({
@@ -2000,6 +2133,7 @@ module.exports = {
   getAllCarts,
   createOrUpdateCart,
   addItemToCart,
+  scanToCart,
   updateCartItem,
   removeItemFromCart,
   assignCustomerToCart,

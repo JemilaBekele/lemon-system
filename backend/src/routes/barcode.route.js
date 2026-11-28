@@ -9,6 +9,7 @@ const {
   setBarcode,
   listLabelItems,
 } = require('../services/barcode.service');
+const { scanToCart } = require('../services/Cart.service');
 
 const router = express.Router();
 
@@ -34,6 +35,20 @@ router.get(
       search: req.query.search,
       page: req.query.page,
       limit: req.query.limit,
+    });
+    res.send({ success: true, ...result });
+  }),
+);
+
+// Shop sales: a scanned item goes into the user's cart (one unit per scan)
+router.post(
+  '/api/barcodes/scan-to-cart',
+  auth,
+  catchAsync(async (req, res) => {
+    const result = await scanToCart(req.user.id, {
+      code: req.body.code,
+      shopId: req.body.shopId,
+      priceOptionId: req.body.priceOptionId,
     });
     res.send({ success: true, ...result });
   }),

@@ -60,7 +60,7 @@ const CATEGORIES = [
 // unit = UnitOfMeasure name (must exist); subs = sub-products
 const PRODUCTS = [
   {
-    code: 'PRS001',
+    code: 'P0001',
     name: 'Nano-Hybrid Composite Syringe Kit',
     generic: 'Light-cure resin composite',
     category: 'CAT101',
@@ -76,7 +76,7 @@ const PRODUCTS = [
     ],
   },
   {
-    code: 'PRS002',
+    code: 'P0002',
     name: 'Universal Bonding Agent 5ml',
     generic: 'Single-component adhesive',
     category: 'CAT101',
@@ -87,7 +87,7 @@ const PRODUCTS = [
     description: 'Self-etch / total-etch universal adhesive, 5 ml bottle.',
   },
   {
-    code: 'PRS003',
+    code: 'P0003',
     name: 'Glass Ionomer Luting Cement',
     generic: 'Glass ionomer cement',
     category: 'CAT101',
@@ -98,7 +98,7 @@ const PRODUCTS = [
     description: 'Powder 35 g + liquid 25 ml for crowns, bridges and orthodontic bands.',
   },
   {
-    code: 'PRS004',
+    code: 'P0004',
     name: 'NiTi Rotary File Set',
     generic: 'Nickel-titanium endodontic files',
     category: 'CAT102',
@@ -114,7 +114,7 @@ const PRODUCTS = [
     ],
   },
   {
-    code: 'PRS005',
+    code: 'P0005',
     name: 'Gutta Percha Points',
     generic: 'Gutta percha',
     category: 'CAT102',
@@ -129,7 +129,7 @@ const PRODUCTS = [
     ],
   },
   {
-    code: 'PRS006',
+    code: 'P0006',
     name: 'Nitrile Examination Gloves',
     generic: 'Powder-free nitrile gloves',
     category: 'CAT103',
@@ -145,7 +145,7 @@ const PRODUCTS = [
     ],
   },
   {
-    code: 'PRS007',
+    code: 'P0007',
     name: 'Surface Disinfectant Spray 1L',
     generic: 'Alcohol-based disinfectant',
     category: 'CAT103',
@@ -156,7 +156,7 @@ const PRODUCTS = [
     description: 'Fast-acting alcohol-based disinfectant for dental chairs and surfaces.',
   },
   {
-    code: 'PRS008',
+    code: 'P0008',
     name: 'Dental Mirror Set (12 pcs)',
     generic: 'Mouth mirrors with handles',
     category: 'CAT104',
@@ -167,7 +167,7 @@ const PRODUCTS = [
     description: 'Front-surface mouth mirrors #5 with stainless steel autoclavable handles.',
   },
   {
-    code: 'PRS009',
+    code: 'P0009',
     name: 'Diamond Bur Assortment',
     generic: 'FG diamond burs',
     category: 'CAT104',
@@ -183,7 +183,7 @@ const PRODUCTS = [
     ],
   },
   {
-    code: 'PRS010',
+    code: 'P0010',
     name: 'Alginate Impression Material 500g',
     generic: 'Irreversible hydrocolloid',
     category: 'CAT105',
@@ -306,7 +306,7 @@ const main = async () => {
     for (const [i, s] of (p.subs || []).entries()) {
       subProducts.push({
         name: s.name,
-        subProductCode: `${p.code}-SUB-${String(i + 1).padStart(3, '0')}`,
+        subProductCode: `${p.code}-S${String(i + 1).padStart(4, '0')}`,
         sellPrice: s.sellPrice,
         ecommercePrice: s.ecommercePrice,
         imageUrl: await makeImage('subproduct_images', p.name, s.name, color),

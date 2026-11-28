@@ -18,6 +18,7 @@ import { formatMoney } from '@/(utils)/format';
 import { useCategoriesStore, selectCategories, selectCategoriesLoading } from '@/(store)/useCategoriesStore';
 import { useTopSellingProducts } from '@/hooks/useTopSellingProducts';
 import debounce from 'lodash/debounce';
+import SalesScanModal from '@/components/SalesScanModal';
 import AppImage from '@/components/AppImage'; // You'll need to install lodash or create a debounce utility
 
 // Custom debounce hook
@@ -42,6 +43,7 @@ const TopSellingProductsComponent = () => {
   
   // State for filters
   const [searchTerm, setSearchTerm] = useState('');
+  const [scanOpen, setScanOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [visibleProducts, setVisibleProducts] = useState(6);
   const [searchFocused, setSearchFocused] = useState(false);
@@ -236,6 +238,22 @@ const TopSellingProductsComponent = () => {
                 </TouchableOpacity>
               ) : null}
             </XStack>
+            <TouchableOpacity
+              onPress={() => setScanOpen(true)}
+              accessibilityLabel="Scan a barcode"
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: "#FF6B00",
+                backgroundColor: "#FFF7ED",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Ionicons name="barcode-outline" size={22} color="#FF6B00" />
+            </TouchableOpacity>
             <Button
               backgroundColor="#FF6B00"
               borderWidth={0}
@@ -456,6 +474,7 @@ const TopSellingProductsComponent = () => {
           </YStack>
         ) : null}
       </YStack>
+      <SalesScanModal visible={scanOpen} onClose={() => setScanOpen(false)} />
     </ScrollView>
   );
 };

@@ -46,7 +46,7 @@ interface Props {
 }
 
 /**
- * Online order packing: scan every unit with a USB / Bluetooth scanner (it
+ * Packing a sale: scan every unit with a USB / Bluetooth scanner (it
  * types the code and presses Enter). Wrong items are refused.
  */
 export default function ScanPackPanel({ items, counts, onCountsChange }: Props) {
@@ -133,7 +133,7 @@ export default function ScanPackPanel({ items, counts, onCountsChange }: Props) 
       <CardHeader className='pb-3'>
         <CardTitle className='flex items-center gap-2 text-lg'>
           <ScanBarcode className='h-5 w-5 text-orange-500' />
-          Online order: scan to pack
+          Scan to pack
           <span
             className={`ml-auto rounded-full px-3 py-1 text-sm font-bold ${
               progress.complete

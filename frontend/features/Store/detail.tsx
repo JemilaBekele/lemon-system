@@ -342,7 +342,7 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
     []
   );
   const [deliveryData, setDeliveryData] = useState<DeliveryData>({ items: [] });
-  // Online orders: units scanned per line while packing
+  // Units scanned per line while packing
   const [scanCounts, setScanCounts] = useState<ScanCounts>({});
 
   // Stock correction state
@@ -1146,23 +1146,21 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
       return;
     }
 
-    // Online order: every unit going out must have been scanned
-    if (allSaleItems?.source === 'ECOMMERCE') {
-      const notScanned = selectedItems
-        .map((itemId) => allSaleItems.items?.find((i) => i.id === itemId))
-        .filter((item): item is ISellItem => !!item)
-        .filter((item) => (scanCounts[item.id] || 0) !== item.quantity);
-      if (notScanned.length > 0) {
-        toast.error(
-          `Scan all items first: ${notScanned
-            .map(
-              (item) =>
-                `${lineLabel(item)} ${scanCounts[item.id] || 0}/${item.quantity}`
-            )
-            .join(', ')}`
-        );
-        return;
-      }
+    // Every unit going out must have been scanned (the server checks it too)
+    const notScanned = selectedItems
+      .map((itemId) => allSaleItems?.items?.find((i) => i.id === itemId))
+      .filter((item): item is ISellItem => !!item)
+      .filter((item) => (scanCounts[item.id] || 0) !== item.quantity);
+    if (notScanned.length > 0) {
+      toast.error(
+        `Scan all items first: ${notScanned
+          .map(
+            (item) =>
+              `${lineLabel(item)} ${scanCounts[item.id] || 0}/${item.quantity}`
+          )
+          .join(', ')}`
+      );
+      return;
     }
 
     setDeliveryMode(mode);
@@ -1176,12 +1174,11 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
     actionLockRef.current = true;
     setUpdating(true);
     try {
-      const isOnlineOrder = allSaleItems?.source === 'ECOMMERCE';
       const itemsToDeliver = deliveryData.items
         .filter((item) => selectedItems.includes(item.itemId))
         .map((item) => {
           const saleItem = allSaleItems?.items?.find((i) => i.id === item.itemId);
-          return isOnlineOrder && saleItem
+          return saleItem
             ? { ...item, scannedCodes: scannedCodesFor(saleItem, scanCounts) }
             : item;
         });
@@ -2000,9 +1997,7 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
 
           {allSaleItems.items && allSaleItems.items.length > 0 ? (
             <div className='space-y-6'>
-              {!isImmutable &&
-                allSaleItems.source === 'ECOMMERCE' &&
-                hasUndeliveredItems && (
+              {!isImmutable && hasUndeliveredItems && (
                   <ScanPackPanel
                     items={editableItems}
                     counts={scanCounts}
