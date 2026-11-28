@@ -5,13 +5,17 @@ const validate = require('../middlewares/validate');
 const { authValidation } = require('../validations');
 const { authController } = require('../controllers');
 const auth = require('../middlewares/auth');
-// const checkPermission = require('../middlewares/permission.middleware');
+const {
+  checkPermission,
+  checkPermissionOrSelf,
+} = require('../middlewares/permission.middleware');
+const { authLimiter } = require('../middlewares/authLimiter');
 
 // User management routes
 router.post(
   '/api/register',
   auth,
-  // checkPermission('CREATE_USER'),
+  checkPermission('CREATE_Employee'),
   // validate(userValidation.createUserSchema),
   authController.createUser,
 );
@@ -26,6 +30,7 @@ router.get(
 router.get(
   '/api/users/:userId',
   auth,
+  checkPermissionOrSelf('VIEW_Employee'),
   // validate(userValidation.getUserSchema),
   authController.getUser,
 );
@@ -39,7 +44,7 @@ router.get(
 router.put(
   '/api/users/:userId',
   auth,
-  // checkPermission('UPDATE_USER'),
+  checkPermissionOrSelf('UPDATE_Employee'),
   // validate(userValidation.updateUserSchema),
   authController.updateUser,
 );
@@ -51,14 +56,14 @@ router.patch(
 router.delete(
   '/api/users/:userId',
   auth,
-  // checkPermission('DELETE_USER'),
+  checkPermission('DELETE_Employee'),
   authController.deleteUser,
 );
 
 router.put(
   '/api/users/:userId/status',
   auth,
-  // checkPermission('UPDATE_USER_STATUS'),
+  checkPermission('UPDATE_Employee'),
   // validate(userValidation.changeStatusSchema),
   authController.changeUserStatus,
 );
@@ -66,6 +71,7 @@ router.put(
 router.get(
   '/api/users/email',
   auth,
+  checkPermission('VIEW_Employee'),
   // validate(userValidation.getUserByEmailSchema),
   authController.getUserByEmail,
 );
@@ -73,16 +79,19 @@ router.get(
 // Authentication route
 router.post(
   '/api/login',
+  authLimiter,
   // validate(userValidation.loginSchema),  , Saleslogin,
   authController.login,
 );
 router.post(
   '/api/login/Sales/only',
+  authLimiter,
   // validate(userValidation.loginSchema),  , ,
   authController.Saleslogin,
 );
 router.post(
   '/api/login/Store/only',
+  authLimiter,
   // validate(userValidation.loginSchema),  Storelogin, Saleslogin,
   authController.Storelogin,
 );
@@ -94,6 +103,7 @@ router.post(
 router.put(
   '/api/user/reset-password/:userId',
   auth,
+  checkPermission('CHANGE_USER_PASSWORD'),
   authController.resetPassword,
 );
 module.exports = router;

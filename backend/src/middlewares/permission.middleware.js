@@ -2,6 +2,7 @@
 const httpStatus = require('http-status');
 const ApiError = require('../utils/ApiError');
 const prisma = require('../services/prisma');
+const { isAdminUser } = require('../utils/accessibleLocations');
 
 const checkPermission = (requiredPermission) => {
   return async (req, res, next) => {
@@ -37,10 +38,12 @@ const checkPermission = (requiredPermission) => {
         );
       }
 
-      // 4. Check for required permission
-      const hasPermission = userWithPermissions.role.permissions.some(
-        (rp) => rp.permission.name === requiredPermission,
-      );
+      // 4. Check for required permission (admins have every permission)
+      const hasPermission =
+        isAdminUser(userWithPermissions) ||
+        userWithPermissions.role.permissions.some(
+          (rp) => rp.permission.name === requiredPermission,
+        );
 
       if (!hasPermission) {
         throw new ApiError(
@@ -58,4 +61,39 @@ const checkPermission = (requiredPermission) => {
   };
 };
 
+/** Only an admin (the admin flag, or the Admin role). */
+const requireAdmin = (req, res, next) => {
+  if (!req.user) {
+    next(new ApiError(httpStatus.UNAUTHORIZED, 'Authentication required'));
+    return;
+  }
+  if (!isAdminUser(req.user)) {
+    next(new ApiError(httpStatus.FORBIDDEN, 'Only an admin can do this'));
+    return;
+  }
+  next();
+};
+
+/**
+ * The user's own record (req.params[param] is their id), or anyone with the
+ * permission. Sets req.isSelfOnly when the user passed only as themselves,
+ * so the handler can limit what they may change.
+ */
+const checkPermissionOrSelf = (requiredPermission, param = 'userId') => {
+  const withPermission = checkPermission(requiredPermission);
+  return (req, res, next) => {
+    if (req.user && req.params[param] === req.user.id) {
+      withPermission(req, res, (error) => {
+        req.isSelfOnly = Boolean(error);
+        next();
+      });
+      return;
+    }
+    withPermission(req, res, next);
+  };
+};
+
 module.exports = checkPermission;
+module.exports.checkPermission = checkPermission;
+module.exports.requireAdmin = requireAdmin;
+module.exports.checkPermissionOrSelf = checkPermissionOrSelf;

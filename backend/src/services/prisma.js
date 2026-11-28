@@ -67,7 +67,12 @@ const decimalResultFields = Prisma.dmmf.datamodel.models.reduce(
 const convertResult = async ({ args, query }) =>
   decimalsToNumbers(await query(args));
 
-const prisma = new PrismaClient().$extends({
+// Password hashes never leave the database by accident: every query leaves
+// the column out unless it selects it explicitly (only the password check
+// in user.service does)
+const prisma = new PrismaClient({
+  omit: { user: { password: true } },
+}).$extends({
   name: 'decimal-money-as-number',
   result: decimalResultFields,
   query: {

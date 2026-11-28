@@ -4,7 +4,7 @@ const auth = require('../middlewares/auth');
 
 const router = express.Router();
 
-router.get('/api/trend', ReportController.getSellTrend);
+router.get('/api/trend', auth, ReportController.getSellTrend);
 router.get('/api/total-sold', auth, ReportController.getTotalSold);
 router.get('/api/trend/all/sell', auth, ReportController.getAllSells);
 router.get(

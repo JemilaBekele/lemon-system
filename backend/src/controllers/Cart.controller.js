@@ -2,6 +2,7 @@ const httpStatus = require('http-status');
 const catchAsync = require('../utils/catchAsync');
 const { cartService } = require('../services');
 const ApiError = require('../utils/ApiError');
+const { getAccessibleLocations } = require('../utils/accessibleLocations');
 
 // Get Cart by ID
 const getCart = catchAsync(async (req, res) => {
@@ -68,6 +69,14 @@ const createOrUpdateCart = catchAsync(async (req, res) => {
 // Add item to cart
 const addItemToCart = catchAsync(async (req, res) => {
   const userId = req.user.id;
+  // Sell only from your own shops
+  const locations = await getAccessibleLocations(userId);
+  if (!locations || !locations.shopIds.includes(req.body?.shopId)) {
+    throw new ApiError(
+      httpStatus.FORBIDDEN,
+      'You can only sell from your own shops',
+    );
+  }
   const cartItem = await cartService.addItemToCart(
     req.params.cartId,
     req.body,

@@ -1,6 +1,7 @@
 const express = require('express');
 
 const router = express.Router();
+const checkPermission = require('../middlewares/permission.middleware');
 const { companyController } = require('../controllers');
 const auth = require('../middlewares/auth');
 // const checkPermission = require('../middlewares/permission.middleware');
@@ -9,15 +10,11 @@ const { uploadImacamp } = require('../utils/multer');
 router.post(
   '/api/companies',
   auth,
+  checkPermission('CREATE_COMPANY'),
   uploadImacamp,
   companyController.createCompany,
 );
-router.get(
-  '/api/companies/:id',
-  // auth,
-  // checkPermission('VIEW_COMPANY'),
-  companyController.getCompany,
-);
+router.get('/api/companies/:id', auth, companyController.getCompany);
 
 // Get all companies
 router.get(
@@ -31,9 +28,8 @@ router.get(
 router.put(
   '/api/companies/:id',
   auth,
+  checkPermission('UPDATE_COMPANY'),
   uploadImacamp,
-
-  // checkPermission('UPDATE_COMPANY'),
   companyController.updateCompany,
 );
 
@@ -41,7 +37,7 @@ router.put(
 router.delete(
   '/api/companies/:id',
   auth,
-  // checkPermission('DELETE_COMPANY'),
+  checkPermission('DELETE_COMPANY'),
   companyController.deleteCompany,
 );
 router.get(

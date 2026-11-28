@@ -276,13 +276,16 @@ const changeUserStatus = async (userId, status) => {
   return user;
 };
 
+// The hash is left out of every user query (see services/prisma.js), so it
+// is read here on its own
 const isPasswordMatch = async (user, password) => {
-  // Assuming user object has a 'password' field which is the hashed password
-  // And you are using bcrypt for password hashing
-  if (!user || !user.password) {
-    return false; // Cannot match if user or password hash is missing
-  }
-  return bcrypt.compare(password, user.password);
+  if (!user?.id || typeof password !== 'string') return false;
+  const row = await prisma.user.findUnique({
+    where: { id: user.id },
+    select: { password: true },
+  });
+  if (!row?.password) return false;
+  return bcrypt.compare(password, row.password);
 };
 // In your controller
 
@@ -325,7 +328,7 @@ const resetPassword = async (userId, resetBody) => {
   }
 
   // Check if new password is same as current password (optional security check)
-  const isSameAsCurrent = await bcrypt.compare(newPassword, user.password);
+  const isSameAsCurrent = await isPasswordMatch(user, newPassword);
   if (isSameAsCurrent) {
     throw new ApiError(
       httpStatus.BAD_REQUEST,

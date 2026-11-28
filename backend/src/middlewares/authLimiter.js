@@ -1,88 +1,47 @@
-// src/middlewares/authLimiter.js
-
-// 1. Change the import from RateLimiterMongo to RateLimiterMemory
-// REMOVE: const { RateLimiterMongo } = require('rate-limiter-flexible');
-const { RateLimiterMemory } = require('rate-limiter-flexible'); // ADD this line
-
+// Login brute-force limit. Every login attempt uses one point:
+//   - 10 per email + IP address in 15 minutes
+//   - 100 per IP address in an hour (many accounts tried from one place)
+// Kept in memory, so the counts reset when the server restarts.
+const { RateLimiterMemory } = require('rate-limiter-flexible');
 const httpStatus = require('http-status');
-const config = require('../config/config');
 const ApiError = require('../utils/ApiError');
 
-// 2. REMOVE the MongoDB-specific options object (dbName is only for Mongo)
-// REMOVE:
-// const rateLimiterOptioins = {
-//   dbName: 'blog_app',
-//   blockDuration: 60 * 60 * 24, // blockDuration might not apply to all stores like memory
-// };
-
-// 3. Create instances using RateLimiterMemory and remove MongoDB-specific options
-
-// Change from new RateLimiterMongo(...) to new RateLimiterMemory(...)
-const emailIpBruteLimiter = new RateLimiterMemory({
-  // REMOVE ...rateLimiterOptioins spread
-  points: config.rateLimiter.maxAttemptsByIpUsername,
-  duration: 60 * 10, // Use duration directly
-  // REMOVE any mongo: or storeClient: options if they were implicitly added
+const perAccount = new RateLimiterMemory({
+  points: Number(process.env.LOGIN_ATTEMPTS_PER_ACCOUNT) || 10,
+  duration: 15 * 60,
+});
+const perIp = new RateLimiterMemory({
+  points: Number(process.env.LOGIN_ATTEMPTS_PER_IP) || 100,
+  duration: 60 * 60,
 });
 
-// Change from new RateLimiterMongo(...) to new RateLimiterMemory(...)
-const slowerBruteLimiter = new RateLimiterMemory({
-  // REMOVE ...rateLimiterOptioins spread
-  points: config.rateLimiter.maxAttemptsPerDay,
-  duration: 60 * 60 * 24, // Use duration directly
-  // REMOVE any mongo: or storeClient: options
-});
-
-// Change from new RateLimiterMongo(...) to new RateLimiterMemory(...)
-const emailBruteLimiter = new RateLimiterMemory({
-  // REMOVE ...rateLimiterOptioins spread
-  points: config.rateLimiter.maxAttemptsPerEmail,
-  duration: 60 * 60 * 24, // Use duration directly
-  // REMOVE any mongo: or storeClient: options
-});
-
-// The core logic using .get() remains the same, as .get() exists on RateLimiterMemory
 const authLimiter = async (req, res, next) => {
-  const ipAddr = req.connection.remoteAddress;
-  const emailIpKey = `${req.body.email}_${ipAddr}`;
-
-  const [slowerBruteRes, emailIpRes, emailBruteRes] = await Promise.all([
-    slowerBruteLimiter.get(ipAddr),
-    emailIpBruteLimiter.get(emailIpKey),
-    emailBruteLimiter.get(req.body.email),
-  ]);
-  let retrySeconds = 0;
-  if (
-    slowerBruteRes &&
-    slowerBruteRes.consumedPoints >= config.rateLimiter.maxAttemptsPerDay
-  ) {
-    retrySeconds = Math.floor(slowerBruteRes.msBeforeNext / 1000) || 1;
-  } else if (
-    emailIpRes &&
-    emailIpRes.consumedPoints >= config.rateLimiter.maxAttemptsByIpUsername
-  ) {
-    retrySeconds = Math.floor(emailIpRes.msBeforeNext / 1000) || 1;
-  } else if (
-    emailBruteRes &&
-    emailBruteRes.consumedPoints > config.rateLimiter.maxAttemptsPerEmail
-  ) {
-    retrySeconds = Math.floor(emailBruteRes.msBeforeNext / 1000) || 1;
-  }
-
-  if (retrySeconds > 0) {
-    res.set('Retry-After', String(retrySeconds));
-    return next(
-      new ApiError(httpStatus.TOO_MANY_REQUESTS, 'Too many requests'),
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  const email = String(req.body?.email || '')
+    .trim()
+    .toLowerCase();
+  try {
+    await Promise.all([
+      perIp.consume(ip),
+      perAccount.consume(`${email}_${ip}`),
+    ]);
+    next();
+  } catch (rejection) {
+    if (rejection instanceof Error) {
+      next(rejection);
+      return;
+    }
+    const seconds = Math.ceil((rejection?.msBeforeNext || 60000) / 1000);
+    res.set('Retry-After', String(seconds));
+    next(
+      new ApiError(
+        httpStatus.TOO_MANY_REQUESTS,
+        `Too many login attempts. Try again in ${Math.ceil(
+          seconds / 60,
+        )} minute(s).`,
+      ),
     );
   }
-  next();
 };
 
-module.exports = {
-  // You likely only need to export authLimiter if it's used as middleware
-  // Exporting the limiter instances themselves isn't typical unless accessed elsewhere
-  // Consider removing these two lines if they are not used outside this file:
-  // emailIpBruteLimiter,
-  // slowerBruteLimiter,
-  authLimiter,
-};
+module.exports = { authLimiter };

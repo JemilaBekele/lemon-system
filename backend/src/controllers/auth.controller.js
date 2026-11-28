@@ -2,6 +2,44 @@ const httpStatus = require('http-status');
 const catchAsync = require('../utils/catchAsync');
 const { userService, tokenService, authService } = require('../services');
 const ApiError = require('../utils/ApiError');
+const prisma = require('../services/prisma');
+const { isAdminUser } = require('../utils/accessibleLocations');
+
+// Only an admin may make someone an admin, give the Admin role, or change,
+// reset or delete an admin's account
+const assertMayGrantRole = async (req, body) => {
+  if (isAdminUser(req.user)) return;
+  if (body.admin !== undefined && body.admin !== false) {
+    throw new ApiError(httpStatus.FORBIDDEN, 'Only an admin can make admins');
+  }
+  if (body.roleId) {
+    const role = await prisma.role.findUnique({
+      where: { id: body.roleId },
+      select: { name: true },
+    });
+    if (isAdminUser({ role })) {
+      throw new ApiError(
+        httpStatus.FORBIDDEN,
+        'Only an admin can give the Admin role',
+      );
+    }
+  }
+};
+const assertMayManage = async (req, targetUserId) => {
+  if (isAdminUser(req.user) || targetUserId === req.user.id) return;
+  const target = await prisma.user.findUnique({
+    where: { id: targetUserId },
+    select: { admin: true, role: { select: { name: true } } },
+  });
+  if (target && isAdminUser(target)) {
+    throw new ApiError(
+      httpStatus.FORBIDDEN,
+      "Only an admin can change an admin's account",
+    );
+  }
+};
+// What a user may change on their own profile without UPDATE_Employee
+const SELF_EDITABLE = ['name', 'phone', 'email'];
 
 const getClientIpAddress = (req) => {
   const forwardedFor = req.headers['x-forwarded-for'];
@@ -12,6 +50,7 @@ const getClientIpAddress = (req) => {
 };
 
 const createUser = catchAsync(async (req, res) => {
+  await assertMayGrantRole(req, req.body);
   const user = await userService.createUser(req.body);
   res.status(httpStatus.CREATED).send({ user });
 });
@@ -58,19 +97,32 @@ const getUsermy = catchAsync(async (req, res) => {
 });
 
 const updateUser = catchAsync(async (req, res) => {
-  const updatedUser = await userService.updateUserById(
-    req.params.userId,
-    req.body,
-  );
+  let body = req.body || {};
+  if (req.isSelfOnly) {
+    // Own profile: name and contact only (role, shops, status and password
+    // go through an admin, the password through change-password)
+    body = Object.fromEntries(
+      Object.entries(body).filter(([key]) => SELF_EDITABLE.includes(key)),
+    );
+  } else {
+    await assertMayManage(req, req.params.userId);
+    await assertMayGrantRole(req, body);
+  }
+  const updatedUser = await userService.updateUserById(req.params.userId, body);
   res.status(httpStatus.OK).send({ user: updatedUser });
 });
 
 const deleteUser = catchAsync(async (req, res) => {
+  if (req.params.userId === req.user.id) {
+    throw new ApiError(httpStatus.BAD_REQUEST, 'You cannot delete yourself');
+  }
+  await assertMayManage(req, req.params.userId);
   await userService.deleteUserById(req.params.userId);
   res.status(httpStatus.NO_CONTENT).send();
 });
 
 const changeUserStatus = catchAsync(async (req, res) => {
+  await assertMayManage(req, req.params.userId);
   const { status } = req.body;
   const updatedUser = await userService.changeUserStatus(
     req.params.userId,
@@ -143,8 +195,9 @@ const changeUserPassword = async (req, res, next) => {
 
 const resetPassword = async (req, res, next) => {
   try {
-    const { userId } = req.params; // From authentication middleware
+    const { userId } = req.params;
     const resetBody = req.body;
+    await assertMayManage(req, userId);
 
     const user = await userService.resetPassword(userId, resetBody);
 

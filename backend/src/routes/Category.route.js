@@ -1,6 +1,7 @@
 const express = require('express');
 
 const router = express.Router();
+const checkPermission = require('../middlewares/permission.middleware');
 const { categoryController } = require('../controllers');
 const auth = require('../middlewares/auth');
 const { uploadImage } = require('../utils/multer');
@@ -11,9 +12,8 @@ const { uploadImage } = require('../utils/multer');
 router.post(
   '/api/categories',
   auth,
+  checkPermission('CREATE_CATEGORY'),
   uploadImage,
-
-  //   checkPermission('CREATE_CATEGORY'),
   categoryController.createCategory,
 );
 
@@ -24,39 +24,30 @@ router.get(
   categoryController.getCategory,
 );
 
-router.get(
-  '/api/categories',
-  //   checkPermission('VIEW_CATEGORY'),
-  categoryController.getCategories,
-);
+router.get('/api/categories', auth, categoryController.getCategories);
 router.get(
   '/api/subcategories-with-images',
-  // checkPermission('VIEW_SUBCATEGORY'),
+  auth,
   categoryController.getSubCategoriesWithImages,
 );
 router.get(
   '/api/products-with-images',
-  // checkPermission('VIEW_PRODUCT'), 
+  auth,
   categoryController.getProductsWithImages,
 );
-router.get(
-  '/api/products/all/get',
-  // checkPermission('VIEW_PRODUCT'), getProducts
-  categoryController.getProducts,
-);
+router.get('/api/products/all/get', auth, categoryController.getProducts);
 router.put(
   '/api/categories/:id',
   auth,
+  checkPermission('UPDATE_CATEGORY'),
   uploadImage,
-
-  //   checkPermission('UPDATE_CATEGORY'),
   categoryController.updateCategory,
 );
 
 router.delete(
   '/api/categories/:id',
   auth,
-  //   checkPermission('DELETE_CATEGORY'),
+  checkPermission('DELETE_CATEGORY'),
   categoryController.deleteCategory,
 );
 
@@ -64,9 +55,8 @@ router.delete(
 router.post(
   '/api/subcategories',
   auth,
+  checkPermission('CREATE_SUBCATEGORY'),
   uploadImage,
-
-  //   checkPermission('CREATE_SUBCATEGORY'),
   categoryController.createSubCategory,
 );
 
@@ -92,28 +82,27 @@ router.get(
 );
 router.get(
   '/api/subcategories',
-  //   checkPermission('VIEW_SUBCATEGORY'),
+  auth,
   categoryController.getSubCategoriesByCategory,
 );
 router.get(
   '/api/subcategories/veiw/all/find',
-  //   checkPermission('VIEW_SUBCATEGORY'),
+  auth,
   categoryController.getAllSubCategories,
 );
 
 router.put(
   '/api/subcategories/:id',
   auth,
+  checkPermission('UPDATE_SUBCATEGORY'),
   uploadImage,
-
-  //   checkPermission('UPDATE_SUBCATEGORY'),
   categoryController.updateSubCategory,
 );
 
 router.delete(
   '/api/subcategories/:id',
   auth,
-  //   checkPermission('DELETE_SUBCATEGORY'),
+  checkPermission('DELETE_SUBCATEGORY'),
   categoryController.deleteSubCategory,
 );
 

@@ -1,6 +1,7 @@
 const express = require('express');
 
 const router = express.Router();
+const checkPermission = require('../middlewares/permission.middleware');
 const { unitOfMeasureController } = require('../controllers');
 const auth = require('../middlewares/auth');
 // const checkPermission = require('../middlewares/permission.middleware');
@@ -8,22 +9,22 @@ const auth = require('../middlewares/auth');
 // Create a UnitOfMeasure
 router.post(
   '/api/units-of-measure',
-  //   auth,
-  // checkPermission('CREATE_UNIT_OF_MEASURE'),
+  auth,
+  checkPermission('CREATE_UNIT_OF_MEASURE'),
   unitOfMeasureController.createUnitOfMeasure,
 );
 
 // Get a UnitOfMeasure by ID
 router.get(
   '/api/units-of-measure/:id',
-  // checkPermission('VIEW_UNIT_OF_MEASURE'),
+  auth,
   unitOfMeasureController.getUnitOfMeasure,
 );
 
 // Get all UnitsOfMeasure
 router.get(
   '/api/units-of-measure',
-  // checkPermission('VIEW_UNIT_OF_MEASURE'),
+  auth,
   unitOfMeasureController.getUnitsOfMeasure,
 );
 
@@ -31,7 +32,7 @@ router.get(
 router.put(
   '/api/units-of-measure/:id',
   auth,
-  // checkPermission('UPDATE_UNIT_OF_MEASURE'),
+  checkPermission('UPDATE_UNIT_OF_MEASURE'),
   unitOfMeasureController.updateUnitOfMeasure,
 );
 
@@ -39,7 +40,7 @@ router.put(
 router.delete(
   '/api/units-of-measure/:id',
   auth,
-  // checkPermission('DELETE_UNIT_OF_MEASURE'),
+  checkPermission('DELETE_UNIT_OF_MEASURE'),
   unitOfMeasureController.deleteUnitOfMeasure,
 );
 module.exports = router;

@@ -28,40 +28,40 @@ router.post(
 router.post(
   '/api/products',
   auth,
+  checkPermission('CREATE_PRODUCT'),
   uploadImage,
-  // checkPermission('CREATE_PRODUCT'),
   productController.createProduct,
 );
 router.get(
   '/api/products/Active/All',
-  // checkPermission('CREATE_PRODUCT'),
+  auth,
   productController.getActiveAllProducts,
 );
 router.get(
   '/api/products/available-with-quantity',
-  // checkPermission('VIEW_PRODUCT'),
+  auth,
   productController.getAvailableProductsWithQuantities,
 );
 router.get(
   '/api/products/available/with/quantity/code',
-  // checkPermission('VIEW_PRODUCT'),
+  auth,
   productController.getcodeAvailableProductsWithQuantities,
 );
 router.get(
   '/api/products/random/with/shop/stocks',
-  // checkPermission('CREATE_PRODUCT'), getRandomProductsWithShopStocks
+  auth,
   productController.getRandomProductsWithShopStocks,
 );
 router.post(
   '/api/products/Batch/single',
   auth,
-  // checkPermission('CREATE_PRODUCT'),
+  checkPermission('CREATE_PRODUCT_BATCH'),
   productController.createProductBatchsingle,
 );
 router.post(
   '/api/products/:productId/batches',
   auth,
-  // checkPermission('CREATE_PRODUCT_BATCH'), // Uncomment if you have permission checks
+  checkPermission('CREATE_PRODUCT_BATCH'),
   productController.createProductBatch,
 );
 router.get(
@@ -77,11 +77,7 @@ router.get(
   productController.getTopSellingProducts,
 );
 // Get a product by ID
-router.get(
-  '/api/products/:id',
-  // checkPermission('VIEW_PRODUCT'),
-  productController.getProduct,
-);
+router.get('/api/products/:id', auth, productController.getProduct);
 
 // Get a product by code
 router.get(
@@ -111,8 +107,8 @@ router.get(
 router.put(
   '/api/products/:id',
   auth,
+  checkPermission('UPDATE_PRODUCT'),
   uploadImage,
-  // checkPermission('UPDATE_PRODUCT'),
   productController.updateProduct,
 );
 
@@ -120,7 +116,7 @@ router.put(
 router.delete(
   '/api/products/:id',
   auth,
-  // checkPermission('DELETE_PRODUCT'),
+  checkPermission('DELETE_PRODUCT'),
   productController.deleteProduct,
 );
 router.get(

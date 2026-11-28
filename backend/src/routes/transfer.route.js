@@ -2,6 +2,7 @@
 const express = require('express');
 
 const router = express.Router();
+const checkPermission = require('../middlewares/permission.middleware');
 const { transferController } = require('../controllers');
 const auth = require('../middlewares/auth');
 // const checkPermission = require('../middlewares/permission.middleware');
@@ -10,7 +11,7 @@ const auth = require('../middlewares/auth');
 router.post(
   '/api/transfers',
   auth,
-  //   checkPermission('CREATE_TRANSFER'),
+  checkPermission('CREATE_TRANSFER'),
   transferController.createTransfer,
 );
 
@@ -42,7 +43,7 @@ router.get(
 router.put(
   '/api/transfers/:id',
   auth,
-  //   checkPermission('UPDATE_TRANSFER'),
+  checkPermission('UPDATE_TRANSFER'),
   transferController.updateTransfer,
 );
 // Get batches by transfer ID
@@ -57,14 +58,14 @@ router.get(
 router.put(
   '/api/transfers/batches/additional-prices',
   auth,
-  // checkPermission('UPDATE_ADDITIONAL_PRICES'), // optional permission check
+  checkPermission('UPDATE_TRANSFER'),
   transferController.bulkUpdatePrices,
 );
 // Complete a transfer
 router.post(
   '/api/transfers/:id/complete',
   auth,
-  //   checkPermission('COMPLETE_TRANSFER'),
+  checkPermission('COMPLETE_TRANSFER'),
   transferController.completeTransfer,
 );
 
@@ -72,7 +73,7 @@ router.post(
 router.post(
   '/api/transfers/:id/cancel',
   auth,
-  //   checkPermission('CANCEL_TRANSFER'),
+  checkPermission('CANCEL_TRANSFER'),
   transferController.cancelTransfer,
 );
 
@@ -80,7 +81,7 @@ router.post(
 router.delete(
   '/api/transfers/:id',
   auth,
-  //   checkPermission('DELETE_TRANSFER'),
+  checkPermission('DELETE_TRANSFER'),
   transferController.deleteTransfer,
 );
 

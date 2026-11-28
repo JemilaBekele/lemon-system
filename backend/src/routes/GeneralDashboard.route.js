@@ -10,13 +10,15 @@ const router = express.Router();
  */
 router.get(
   '/api/dashboard/financial-totals',
-  // auth,
+  auth,
+  checkPermission('VIEW_MAIN_DASHBOARD'),
   GeneralDashboardController.getAllTotalsWithItems,
 );
 
 router.get(
   '/api/dashboard/sell-status-chart',
-  // auth,
+  auth,
+  checkPermission('VIEW_MAIN_DASHBOARD'),
   GeneralDashboardController.getSellStatusPieChart,
 );
 

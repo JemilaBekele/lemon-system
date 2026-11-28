@@ -3,6 +3,13 @@ const express = require('express');
 const router = express.Router();
 const { cartController } = require('../controllers');
 const auth = require('../middlewares/auth');
+const checkPermission = require('../middlewares/permission.middleware');
+const {
+  ownsCart,
+  ownsCartItem,
+  ownsWaitlistItem,
+  ownsSale,
+} = require('../middlewares/ownership');
 // const checkPermission = require('../middlewares/permission.middleware');
 
 // CartRoutes
@@ -11,11 +18,14 @@ const auth = require('../middlewares/auth');
 router.get(
   '/api/carts',
   auth,
+  checkPermission('VIEW_ALL_SELLS'),
   // checkPermission('VIEW_CART'),
   cartController.getCarts,
 );
 router.put(
   '/api/carts/assign/customer/:cartId',
+  auth,
+  ownsCart('cartId'),
   cartController.assignCustomerToCart,
 );
 // Get current user's cart
@@ -38,6 +48,7 @@ router.post(
 router.get(
   '/api/carts/:id',
   auth,
+  ownsCart('id'),
   // checkPermission('VIEW_CART'),
   cartController.getCart,
 );
@@ -46,6 +57,7 @@ router.get(
 router.get(
   '/api/carts/:id/user-filtered',
   auth,
+  ownsCart('id'),
   // checkPermission('VIEW_CART'),
   cartController.getCartByUser,
 );
@@ -54,6 +66,7 @@ router.get(
 router.delete(
   '/api/carts/:id',
   auth,
+  ownsCart('id'),
   // checkPermission('DELETE_CART'),
   cartController.deleteCart,
 );
@@ -64,6 +77,7 @@ router.delete(
 router.post(
   '/api/carts/:cartId/items',
   auth,
+  ownsCart('cartId'),
   // checkPermission('UPDATE_CART'),
   cartController.addItemToCart,
 );
@@ -72,6 +86,7 @@ router.post(
 router.put(
   '/api/carts/items/:cartItemId',
   auth,
+  ownsCartItem,
   // checkPermission('UPDATE_CART'),
   cartController.updateCartItem,
 );
@@ -80,6 +95,7 @@ router.put(
 router.delete(
   '/api/carts/items/:cartItemId',
   auth,
+  ownsCartItem,
   // checkPermission('UPDATE_CART'),
   cartController.removeItemFromCart,
 );
@@ -90,12 +106,14 @@ router.delete(
 router.post(
   '/api/carts/:cartId/checkout',
   auth,
+  ownsCart('cartId'),
   // checkPermission('CHECKOUT_CART'),
   cartController.checkoutCart,
 );
 router.post(
   '/api/carts/convert/:sellId/OrderToCart',
   auth,
+  ownsSale('sellId', 'UPDATE_SELL'),
   // checkPermission('CHECKOUT_CART'),
   cartController.convertOrderToCart,
 );
@@ -104,6 +122,7 @@ router.post(
 router.delete(
   '/api/carts/:cartId/clear',
   auth,
+  ownsCart('cartId'),
   // checkPermission('UPDATE_CART'),
   cartController.clearCart,
 );
@@ -114,11 +133,13 @@ router.get('/api/waitlists/my-waitlists', auth, cartController.getMyWaitlists);
 router.delete(
   '/api/waitlists/:waitlistItemId',
   auth,
+  ownsWaitlistItem('waitlistItemId'),
   cartController.removeItemFromWaitlist,
 );
 router.delete(
   '/api/waitlists/cart/:cartId/clear',
   auth,
+  ownsCart('cartId'),
   cartController.clearWaitlist,
 );
 router.post(
@@ -126,11 +147,22 @@ router.post(
   auth,
   cartController.convertCustomerWaitlistToCart,
 );
-router.get('/api/waitlists', auth, cartController.getAllWaitlists); // admin only
-router.get('/api/waitlists/:waitlistId', auth, cartController.getWaitlist);
+router.get(
+  '/api/waitlists',
+  auth,
+  checkPermission('VIEW_ALL_SELLS'),
+  cartController.getAllWaitlists,
+); // admin only
+router.get(
+  '/api/waitlists/:waitlistId',
+  auth,
+  ownsWaitlistItem('waitlistId', 'VIEW_ALL_SELLS'),
+  cartController.getWaitlist,
+);
 router.get(
   '/api/carts/:cartId/waitlists',
   auth,
+  ownsCart('cartId'),
   cartController.getCartWaitlists,
 );
 module.exports = router;

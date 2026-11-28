@@ -31,7 +31,7 @@ router.get(
 router.patch(
   '/api/sells/:id/check/sellcorrection',
   auth,
-  // checkPermission('UPDATE_SELL_STOCK_CORRECTION'), // Consider using an appropriate permission
+  checkPermission('MARK_AS_CHECKED_SELL_STOCK_CORRECTION'),
   sellStockCorrectionController.markAsCheckedSellStockCorrection,
 );
 router.get(
@@ -69,7 +69,7 @@ router.get(
 router.put(
   '/api/sell-stock-corrections/:id',
   auth,
-  // checkPermission('UPDATE_SELL_STOCK_CORRECTION'),
+  checkPermission('CREATE_SELL_STOCK_CORRECTION'),
   sellStockCorrectionController.updateSellStockCorrection,
 );
 

@@ -1,6 +1,7 @@
 const express = require('express');
 
 const router = express.Router();
+const { requireAdmin } = require('../middlewares/permission.middleware');
 const auth = require('../middlewares/auth');
 const { rolePermissionController } = require('../controllers');
 
@@ -8,16 +9,19 @@ const { rolePermissionController } = require('../controllers');
 router.post(
   '/api/role-permissions',
   auth,
+  requireAdmin,
   rolePermissionController.createRolePermission,
 );
 router.post(
   '/api/role-permissions/assign',
   auth,
+  requireAdmin,
   rolePermissionController.assignRolePermissions,
 );
 router.put(
   '/api/role/permissions/update/assign',
   auth,
+  requireAdmin,
   rolePermissionController.updateRolePermissions,
 );
 router.get(
@@ -28,6 +32,7 @@ router.get(
 router.delete(
   '/api/role-permissions/:id',
   auth,
+  requireAdmin,
   rolePermissionController.deleteRolePermission,
 );
 // router.delete(

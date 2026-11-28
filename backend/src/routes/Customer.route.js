@@ -1,6 +1,7 @@
 const express = require('express');
 
 const router = express.Router();
+const checkPermission = require('../middlewares/permission.middleware');
 const { customerSupplierController } = require('../controllers');
 const auth = require('../middlewares/auth');
 // const checkPermission = require('../middlewares/permission.middleware');
@@ -41,7 +42,7 @@ router.get(
 router.put(
   '/api/customers/:id',
   auth,
-  //   checkPermission('UPDATE_CUSTOMER'),
+  checkPermission('UPDATE_CUSTOMER'),
   customerSupplierController.updateCustomer,
 );
 
@@ -49,7 +50,7 @@ router.put(
 router.delete(
   '/api/customers/:id',
   auth,
-  //   checkPermission('DELETE_CUSTOMER'),
+  checkPermission('DELETE_CUSTOMER'),
   customerSupplierController.deleteCustomer,
 );
 
@@ -59,7 +60,7 @@ router.delete(
 router.post(
   '/api/suppliers',
   auth,
-  //   checkPermission('CREATE_SUPPLIER'),
+  checkPermission('CREATE_SUPPLIER'),
   customerSupplierController.createSupplier,
 );
 
@@ -83,7 +84,7 @@ router.get(
 router.put(
   '/api/suppliers/:id',
   auth,
-  //   checkPermission('UPDATE_SUPPLIER'),
+  checkPermission('UPDATE_SUPPLIER'),
   customerSupplierController.updateSupplier,
 );
 
@@ -91,7 +92,7 @@ router.put(
 router.delete(
   '/api/suppliers/:id',
   auth,
-  //   checkPermission('DELETE_SUPPLIER'),
+  checkPermission('DELETE_SUPPLIER'),
   customerSupplierController.deleteSupplier,
 );
 

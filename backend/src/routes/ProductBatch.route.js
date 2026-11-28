@@ -1,6 +1,7 @@
 const express = require('express');
 
 const router = express.Router();
+const checkPermission = require('../middlewares/permission.middleware');
 
 const { productBatchController } = require('../controllers');
 const auth = require('../middlewares/auth');
@@ -10,7 +11,7 @@ const auth = require('../middlewares/auth');
 router.post(
   '/api/product-batches',
   auth,
-  // checkPermission('CREATE_PRODUCT_BATCH'),
+  checkPermission('CREATE_PRODUCT_BATCH'),
   productBatchController.createProductBatch,
 );
 
@@ -38,21 +39,23 @@ router.get(
 );
 
 router.get(
-  '/api/find/store/:storeId/stock/product', // cmheckPermission('VIEW_PRODUCT_BY_STORE_STOCK'),
+  '/api/find/store/:storeId/stock/product',
+  auth,
+  // cmheckPermission('VIEW_PRODUCT_BY_STORE_STOCK'),
   productBatchController.getProductByStoreStock,
 );
 
 // ✅ Get product by shop stock
 router.get(
   '/api/find/shop/:shopId/stock/product',
-  // checkPermission('VIEW_PRODUCT_BY_SHOP_STOCK'),
+  auth,
   productBatchController.getProductByShopStock,
 );
 // Update a product batch
 router.put(
   '/api/product-batches/:id',
   auth,
-  // checkPermission('UPDATE_PRODUCT_BATCH'),
+  checkPermission('UPDATE_PRODUCT_BATCH'),
   productBatchController.updateProductBatch,
 );
 
@@ -60,7 +63,7 @@ router.put(
 router.delete(
   '/api/product-batches/:id',
   auth,
-  // checkPermission('DELETE_PRODUCT_BATCH'),
+  checkPermission('DELETE_PRODUCT_BATCH'),
   productBatchController.deleteProductBatch,
 );
 

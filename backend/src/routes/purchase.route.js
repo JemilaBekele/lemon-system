@@ -9,7 +9,7 @@ const checkPermission = require('../middlewares/permission.middleware');
 router.post(
   '/api/purchases',
   auth,
-  //   checkPermission('CREATE_PURCHASE'),
+  checkPermission('CREATE_PURCHASE'),
   purchaseController.createPurchase,
 );
 
@@ -41,13 +41,13 @@ router.get(
 router.put(
   '/api/purchases/:id',
   auth,
-  //   checkPermission('UPDATE_PURCHASE'),
+  checkPermission('UPDATE_PURCHASE'),
   purchaseController.updatePurchase,
 );
 router.put(
   '/api/purchases/accept/:id',
   auth,
-  //   checkPermission('UPDATE_PURCHASE'),
+  checkPermission('ACCEPT_PURCHASE'),
   purchaseController.acceptPurchase,
 );
 
@@ -55,7 +55,7 @@ router.put(
 router.patch(
   '/api/purchases/:id/payment',
   auth,
-  //   checkPermission('UPDATE_PURCHASE'),
+  checkPermission('UPDATE_PAYMENT_STATUS'),
   purchaseController.recordPayment,
 );
 
@@ -63,7 +63,7 @@ router.patch(
 router.delete(
   '/api/purchases/:id',
   auth,
-  //   checkPermission('DELETE_PURCHASE'),
+  checkPermission('DELETE_PURCHASE'),
   purchaseController.deletePurchase,
 );
 

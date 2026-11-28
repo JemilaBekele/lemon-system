@@ -14,7 +14,9 @@ const jwtVerify = async (payload, done) => {
       throw new Error('Invalid token type');
     }
     const user = await userService.getUserById(payload.sub);
-    if (!user) {
+    // A deactivated or suspended user is locked out at once, not only at
+    // the next login
+    if (!user || user.status !== 'Active') {
       return done(null, false);
     }
     done(null, user);
