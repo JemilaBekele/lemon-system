@@ -402,6 +402,7 @@ const getAllSubCategories = async () => {
       image: true, // ✅ EXPLICIT
       isActive: true,
       displayOrder: true,
+      categoryId: true,
       createdAt: true,
       updatedAt: true,
       category: {
@@ -772,8 +773,8 @@ const updateSubCategory = async (id, updateBody, files) => {
     updateData.code = code;
   }
 
-  // Handle categoryId
-  if (updateBody.categoryId !== undefined) {
+  // Handle categoryId: an empty value keeps the current category
+  if (updateBody.categoryId) {
     updateData.categoryId = updateBody.categoryId;
   }
 

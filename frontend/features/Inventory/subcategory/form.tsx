@@ -42,7 +42,9 @@ const ACCEPTED_IMAGE_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/web
 
 const formSchema = z.object({
   name: z.string().min(1, 'Subcategory name is required'),
-  categoryId: z.string({ required_error: 'Category is required' }),
+  categoryId: z
+    .string({ required_error: 'Category is required' })
+    .min(1, 'Category is required'),
   image: z
     .instanceof(File)
     .optional()
@@ -101,7 +103,8 @@ export default function SubCategoryForm({
     resolver: zodResolver(formSchema),
     defaultValues: {
       name: initialData?.name || '',
-      categoryId: initialData?.categoryId || '',
+      // The list sends the category as an object, so fall back to its id
+      categoryId: initialData?.categoryId || initialData?.category?.id || '',
       image: undefined,
       isActive: initialData?.isActive ?? true
     }
@@ -204,6 +207,7 @@ export default function SubCategoryForm({
                       </SelectContent>
                     </Select>
                   </FormControl>
+                  <FormMessage />
                 </FormItem>
               )}
             />
