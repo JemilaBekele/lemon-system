@@ -77,6 +77,9 @@ const errorHandler = (err, req, res, next) => {
   res.locals.errorMessage = message;
   if (config.env === 'development') {
     logger.error(err);
+  } else if (statusCode >= 500) {
+    // Without this, production 500s leave no trace in the server logs
+    logger.error(`${req.method} ${req.originalUrl} → ${err.stack || err.message}`);
   }
   res.status(statusCode).send(response);
 };
