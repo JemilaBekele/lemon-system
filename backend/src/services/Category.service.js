@@ -2,6 +2,7 @@ const httpStatus = require('http-status');
 const ApiError = require('../utils/ApiError');
 const prisma = require('./prisma');
 const { uploadImage } = require('../utils/upload.util');
+const logger = require('../config/logger');
 
 // Get Category by ID
 const getCategoryById = async (id) => {
@@ -806,6 +807,7 @@ const updateSubCategory = async (id, updateBody, files) => {
 
     return updatedSubCategory;
   } catch (error) {
+    logger.error(`Failed to update subcategory ${id}: ${error.message}`);
     throw new ApiError(
       httpStatus.INTERNAL_SERVER_ERROR,
       'Failed to update subcategory',
