@@ -25,6 +25,7 @@ const uploadImage = async (file, subfolder = '') => {
     const relativePath = path.join('uploads', subfolder, filename);
     return relativePath;
   } catch (err) {
+    logger.error(`Image upload to "${subfolder}" failed: ${err.message}`);
     throw new ApiError(
       httpStatus.INTERNAL_SERVER_ERROR,
       'Image processing failed',
