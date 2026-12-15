@@ -1,0 +1,7 @@
+{
+  "name": "buffer-equal-constant-time",
+  "version": "1.0.1-node26",
+  "description": "Drop-in for buffer-equal-constant-time that works on Node 25+ (no SlowBuffer)",
+  "main": "index.js",
+  "license": "BSD-3-Clause"
+}
