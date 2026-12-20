@@ -9,7 +9,8 @@ Last updated 2026-12-20. Every result here comes from tests on a **copy of Peach
 - **Goal:** sales, credit memos, purchases and supplier payments from lemon-system appear in Peachtree automatically, posted, with the right customer, vendor and account balances.
 - **It works on the test copy.** A C# program saves the transaction through Peachtree's own internal library, then runs Peachtree's own SmartPosting engine to post it.
 - **What exists:** the backend API, a Windows app (`peachtree-sync/`) that writes customers, vendors and items directly and puts transactions in CSV files, and small test tools that write and post every transaction type.
-- **What you build:** move the transaction code from the test tools into the app, add posting, and make retries safe (section 8).
+- **What you build:** move the transaction code from the test tools into the app, add posting, make retries safe, and let the user choose the company (section 8).
+- **Recommended form:** a Windows desktop app where the user chooses which Peachtree company to work on. Build on `peachtree-sync/`, which is already a desktop app.
 - **The risk:** the internal library and the posting engine are undocumented, and Sage does not support outside programs using them. Work on a copy, and keep CSV import as the fallback.
 
 ### The four rules that matter most
@@ -35,7 +36,7 @@ PeachtreeSync.exe (C#, 32-bit, on a PC with Peachtree installed)
 Peachtree 2010 company (Pervasive database)
 ```
 
-The writer is in C# because Peachtree's libraries are 32-bit .NET and can't be loaded from Node.
+The writer is in C# because Peachtree's libraries are 32-bit .NET and can't be loaded from Node. It is a desktop app, not a web page, because it must run on a PC that has Peachtree and can reach the company files. The accountant can also see what is waiting, send by hand, or turn on automatic mode.
 
 | Path | What it is | State |
 |---|---|---|
@@ -315,7 +316,28 @@ The backend offers a payment only after its purchase was reported sent, so purch
 - Keep the **Direct mode tested on a copy** switch, and log the company name, folder and DBN on every run.
 - Never send the same transaction both directly and by CSV.
 
-### Step 5. Backend gaps
+### Step 5. Let the user choose the company
+
+Today the app has one **Company data folder** in Settings. Replace it with a company list on the main window.
+
+**In the app**
+
+- List the company folders under Peachtree's `Company` folder, with a **Browse** button for other locations. After login, show the company name Peachtree reports (`PeachtreeLibrary.CompanyName()`).
+- Always show the selected company on the main window, and ask for confirmation when the user changes it.
+- Keep separate settings for each company: DBN, Peachtree user, G/L accounts, start date, automatic mode, and **Direct mode tested on a copy**. Account IDs can differ between companies, so never carry them over silently.
+- Before writing, check that the DBN's data path is the selected folder, and refuse if it isn't. `tools/phase0/Dbn.cs` shows how to read the path.
+- Finish a run and log out before switching. We have not tested switching companies inside one running process, so start a new process for each company's run until you have.
+
+**In the backend**
+
+`peachtree_links` allows one row per record (`entityType` + `localId`) and does not store the company. A record sent to company A therefore counts as done for company B too, and a Peachtree ID or payment from A would be used for B.
+
+- Add a company key to `PeachtreeLink` and to its unique index, and give existing rows a value in the migration.
+- Send that key with `pending`, `results`, `reset` and `history`, and filter the links by it.
+- Use a fixed key that the user sets once per company, not the folder path, which changes if the company is moved.
+- **Decide which records belong to which company** (section 11). Without a rule, the same sale could be sent to two companies.
+
+### Step 6. Other backend gaps
 
 | Gap | Why it matters |
 |---|---|
@@ -326,7 +348,7 @@ The backend offers a payment only after its purchase was reported sent, so purch
 | Sales have no payment fields | Customer receipts can't be sent |
 | Purchases have no VAT amount | Recoverable VAT can't be separated |
 
-### Step 6. Pilot
+### Step 7. Pilot
 
 Run on a **copy of the real company** with the real accounts first. Then back up the real company and send one day of transactions with the accountant watching, before turning on automatic mode.
 
@@ -380,7 +402,7 @@ With non-stock items, quantity on hand stayed 0 and the inventory account did no
 ## 11. Decisions to get from the owner and accountant
 
 1. Account IDs for A/R, sales, discounts, VAT payable, A/P, purchases, inventory, cost of sales, and cash or bank.
-2. Which company to write to, and from which start date.
+2. Which companies to write to, and from which start date. If there is more than one, what decides where a sale or purchase goes: branch, year, or something else?
 3. Whether automatic posting of everything unposted is acceptable (section 7).
 4. How cost of goods sold gets into Peachtree, since non-stock items don't calculate it. The plan suggests one journal entry per day from lemon-system's batch costs. This is not built.
 5. How cash sales and customer payments are recorded.
