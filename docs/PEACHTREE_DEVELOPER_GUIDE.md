@@ -9,8 +9,8 @@ Last updated 2026-12-20. Every result here comes from tests on a **copy of Peach
 - **Goal:** sales, credit memos, purchases and supplier payments from lemon-system appear in Peachtree automatically, posted, with the right customer, vendor and account balances.
 - **It works on the test copy.** A C# program saves the transaction through Peachtree's own internal library, then runs Peachtree's own SmartPosting engine to post it.
 - **What exists:** the backend API, a Windows app (`peachtree-sync/`) that writes customers, vendors and items directly and puts transactions in CSV files, and small test tools that write and post every transaction type.
-- **What you build:** move the transaction code from the test tools into the app, add posting, make retries safe, and let the user choose the company (section 8).
-- **Recommended form:** a Windows desktop app where the user chooses which Peachtree company to work on. Build on `peachtree-sync/`, which is already a desktop app.
+- **What you build:** move the transaction code from the test tools into the app, add posting, make retries safe, and let several systems connect, each with its own company (section 8).
+- **Recommended form:** a Windows desktop app that works as a **bridge**. Several systems can connect to it, and each system has its own Peachtree company selected. lemon-system is the first. Build on `peachtree-sync/`, which is already a desktop app but handles one system and one company today.
 - **The risk:** the internal library and the posting engine are undocumented, and Sage does not support outside programs using them. Work on a copy, and keep CSV import as the fallback.
 
 ### The four rules that matter most
@@ -21,6 +21,8 @@ Last updated 2026-12-20. Every result here comes from tests on a **copy of Peach
 4. **Never write to the Pervasive/Btrieve data files directly.**
 
 ## 2. How the parts fit together
+
+This shows one system. With several, each has its own backend and its own company, and they share one bridge (section 8, step 5).
 
 ```
 lemon-system backend (Node, MySQL)
@@ -316,26 +318,49 @@ The backend offers a payment only after its purchase was reported sent, so purch
 - Keep the **Direct mode tested on a copy** switch, and log the company name, folder and DBN on every run.
 - Never send the same transaction both directly and by CSV.
 
-### Step 5. Let the user choose the company
+### Step 5. Several systems, each with its own company
 
-Today the app has one **Company data folder** in Settings. Replace it with a company list on the main window.
+```
+lemon-system  ──┐                        ┌──► Peachtree company A
+system 2      ──┼──►  PeachtreeSync.exe  ├──► Peachtree company B
+system 3      ──┘       (the bridge)     └──► Peachtree company C
+```
 
-**In the app**
+The system a record comes from decides the company. Nobody chooses a company for each record.
 
-- List the company folders under Peachtree's `Company` folder, with a **Browse** button for other locations. After login, show the company name Peachtree reports (`PeachtreeLibrary.CompanyName()`).
-- Always show the selected company on the main window, and ask for confirmation when the user changes it.
-- Keep separate settings for each company: DBN, Peachtree user, G/L accounts, start date, automatic mode, and **Direct mode tested on a copy**. Account IDs can differ between companies, so never carry them over silently.
-- Before writing, check that the DBN's data path is the selected folder, and refuse if it isn't. `tools/phase0/Dbn.cs` shows how to read the path.
-- Finish a run and log out before switching. We have not tested switching companies inside one running process, so start a new process for each company's run until you have.
+**Connections in the app**
 
-**In the backend**
+Replace the single backend URL and company folder in Settings with a list of **connections**. Each has:
 
-`peachtree_links` allows one row per record (`entityType` + `localId`) and does not store the company. A record sent to company A therefore counts as done for company B too, and a Peachtree ID or payment from A would be used for B.
+- system name, backend URL and its own integration key
+- the Peachtree company, picked from the folders under Peachtree's `Company` folder or with **Browse**, plus its DBN and Peachtree user
+- a **company key**: a short fixed name for the company, such as `MAIN`
+- its own G/L accounts, start date, record types, automatic mode, and **Direct mode tested on a copy**
 
-- Add a company key to `PeachtreeLink` and to its unique index, and give existing rows a value in the migration.
-- Send that key with `pending`, `results`, `reset` and `history`, and filter the links by it.
-- Use a fixed key that the user sets once per company, not the folder path, which changes if the company is moved.
-- **Decide which records belong to which company** (section 11). Without a rule, the same sale could be sent to two companies.
+Show the system and the company name Peachtree reports (`PeachtreeLibrary.CompanyName()`) together in the main window, the log and the history.
+
+**The system states its company**
+
+Each system stores the company key it is meant for and returns it with `pending` as `companyKey` (a new field). The bridge compares it with the connection and **writes nothing if they differ**. This stops a wrong URL or setting from filling the wrong books. The system sends only the key, never a folder path; the folder is chosen on the bridge PC.
+
+**What each system must provide**
+
+The same four endpoints as lemon-system (`pending`, `results`, `reset`, `history`), the same record format, and its own table of what was sent. Use `peachtree.route.js` and `peachtree.service.js` as the reference. The bridge should contain no code for one particular system.
+
+**Running**
+
+- Work through one connection at a time: save, post, read back, report, log out. Then start the next.
+- Start a new process for each connection's run. We have not tested switching companies inside one process, or running two at once.
+- An error in one connection must not stop the others.
+- Before writing, check that the DBN's data path is the connection's company folder, and refuse if it isn't. `tools/phase0/Dbn.cs` shows how to read the path.
+
+**Changing a system's company**
+
+`peachtree_links` does not store the company, so records sent to the old company would count as sent to the new one. Either block the change once records have been sent, or add the company key to `PeachtreeLink` and its unique index.
+
+**Two systems using the same company**
+
+Refuse this in the first version. Both systems could use the same invoice number, item code or the `CASH` customer, and the check for existing transactions (step 3) could match the wrong one. If it is needed later, give each system a prefix for its IDs and references, within the 20-character limit.
 
 ### Step 6. Other backend gaps
 
@@ -402,7 +427,7 @@ With non-stock items, quantity on hand stayed 0 and the inventory account did no
 ## 11. Decisions to get from the owner and accountant
 
 1. Account IDs for A/R, sales, discounts, VAT payable, A/P, purchases, inventory, cost of sales, and cash or bank.
-2. Which companies to write to, and from which start date. If there is more than one, what decides where a sale or purchase goes: branch, year, or something else?
+2. Which Peachtree company each system writes to, and from which start date. Also whether two systems will ever need to share one company.
 3. Whether automatic posting of everything unposted is acceptable (section 7).
 4. How cost of goods sold gets into Peachtree, since non-stock items don't calculate it. The plan suggests one journal entry per day from lemon-system's batch costs. This is not built.
 5. How cash sales and customer payments are recorded.
