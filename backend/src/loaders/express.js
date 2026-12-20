@@ -35,6 +35,7 @@ const SellStockCorrRouter = require('../routes/SellStockCorrect.route');
 const ReportRouter = require('../routes/Report.route');
 const InventoryDashboardRouter = require('../routes/inventorydashboard.route');
 const IntegrationRouter = require('../routes/integration.route');
+const PeachtreeRouter = require('../routes/peachtree.route');
 const BarcodeRouter = require('../routes/barcode.route');
 const { errorHandler, errorConverter } = require('../middlewares/error');
 const ApiError = require('../utils/ApiError');
@@ -138,6 +139,8 @@ module.exports = async (app) => {
   app.use(InventoryDashboardRouter);
   // Calls from the e-commerce system (shared integration key)
   app.use(IntegrationRouter);
+  // Calls from the Peachtree Sync desktop app (same integration key)
+  app.use(PeachtreeRouter);
   // Error handling middleware
   // Then your 404 handler
   // 404 handler - MODIFY THIS

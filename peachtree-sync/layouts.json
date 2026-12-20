@@ -1,0 +1,159 @@
+{
+  "_readme": "Column order of each CSV import file. Peachtree's import reads columns by POSITION, in the order of the fields that are ticked 'Show' in the import template (Peachtree's own field order). Check each layout with 'Check CSV layout' in the app against a file exported from Peachtree with the same template; it can copy the headings of that export into this file. Column names the app does not know are left empty.",
+  "layouts": [
+    {
+      "entityType": "customer",
+      "file": "01_customers",
+      "peachtreeImport": "Accounts Receivable > Customer List",
+      "columns": [
+        "Customer ID",
+        "Customer Name",
+        "Inactive",
+        "Contact",
+        "Bill to Address-Line One",
+        "Bill to Address-Line Two",
+        "Bill to City",
+        "Bill to Country",
+        "Telephone 1",
+        "Telephone 2",
+        "Customer E-mail",
+        "Resale Number",
+        "G/L Sales Account"
+      ]
+    },
+    {
+      "entityType": "vendor",
+      "file": "02_vendors",
+      "peachtreeImport": "Accounts Payable > Vendor List",
+      "columns": [
+        "Vendor ID",
+        "Vendor Name",
+        "Inactive",
+        "Contact",
+        "Address-Line One",
+        "Address-Line Two",
+        "City",
+        "Country",
+        "Telephone 1",
+        "Telephone 2",
+        "Vendor E-mail",
+        "Tax ID Number",
+        "Expense Account"
+      ]
+    },
+    {
+      "entityType": "item",
+      "file": "03_items",
+      "peachtreeImport": "Inventory > Item List",
+      "columns": [
+        "Item ID",
+        "Item Description",
+        "Inactive",
+        "Item Class",
+        "Description for Sales",
+        "Sales Price 1",
+        "G/L Sales Account",
+        "G/L Inventory Account",
+        "G/L Cost of Sales Account",
+        "Item Type",
+        "Stocking U/M"
+      ]
+    },
+    {
+      "entityType": "sale",
+      "file": "04_sales_invoices",
+      "peachtreeImport": "Accounts Receivable > Sales Journal",
+      "columns": [
+        "Customer ID",
+        "Customer Name",
+        "Invoice/CM #",
+        "Apply to Invoice Number",
+        "Credit Memo",
+        "Date",
+        "Customer PO",
+        "Date Due",
+        "Accounts Receivable Account",
+        "Accounts Receivable Amount",
+        "Invoice Note",
+        "Number of Distributions",
+        "Invoice/CM Distribution",
+        "Quantity",
+        "Item ID",
+        "Description",
+        "G/L Account",
+        "Unit Price",
+        "Amount"
+      ]
+    },
+    {
+      "entityType": "saleCredit",
+      "file": "05_credit_memos",
+      "peachtreeImport": "Accounts Receivable > Sales Journal",
+      "columns": [
+        "Customer ID",
+        "Customer Name",
+        "Invoice/CM #",
+        "Apply to Invoice Number",
+        "Credit Memo",
+        "Date",
+        "Customer PO",
+        "Date Due",
+        "Accounts Receivable Account",
+        "Accounts Receivable Amount",
+        "Invoice Note",
+        "Number of Distributions",
+        "Invoice/CM Distribution",
+        "Quantity",
+        "Item ID",
+        "Description",
+        "G/L Account",
+        "Unit Price",
+        "Amount"
+      ]
+    },
+    {
+      "entityType": "purchase",
+      "file": "06_purchases",
+      "peachtreeImport": "Accounts Payable > Purchase Journal",
+      "columns": [
+        "Vendor ID",
+        "Vendor Name",
+        "Invoice #",
+        "Credit Memo",
+        "Date",
+        "Date Due",
+        "Accounts Payable Account",
+        "Accounts Payable Amount",
+        "Note",
+        "Number of Distributions",
+        "Invoice/CM Distribution",
+        "Quantity",
+        "Item ID",
+        "Description",
+        "G/L Account",
+        "Unit Price",
+        "Amount"
+      ]
+    },
+    {
+      "entityType": "purchasePayment",
+      "file": "07_supplier_payments",
+      "peachtreeImport": "Accounts Payable > Payments Journal",
+      "columns": [
+        "Vendor ID",
+        "Vendor Name",
+        "Check Number",
+        "Date",
+        "Memo",
+        "Cash Account",
+        "Cash Amount",
+        "Number of Distributions",
+        "Invoice Paid",
+        "Quantity",
+        "Description",
+        "G/L Account",
+        "Amount"
+      ]
+    }
+  ]
+}

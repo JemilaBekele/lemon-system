@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Peachtree Sync: desktop app that sends transactions from the stock system
+    to Peachtree 2010. 32-bit .NET Framework on purpose: Peachtree's own
+    libraries (used by the experimental direct mode) are 32-bit .NET 2.0/COM.
+    Build:  dotnet build -c Release
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x86</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>PeachtreeSync</AssemblyName>
+    <RootNamespace>PeachtreeSync</RootNamespace>
+    <Version>0.1.0</Version>
+    <Product>Peachtree Sync</Product>
+    <Description>Sends sales, purchases, payments, customers, vendors and items from the stock system to Peachtree.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Security" />
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="layouts.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="tools/**" />
+    <None Remove="tools/**" />
+  </ItemGroup>
+</Project>

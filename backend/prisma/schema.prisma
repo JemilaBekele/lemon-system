@@ -1163,6 +1163,41 @@ model IntegrationOutbox {
   @@map("integration_outbox")
 }
 
+// Peachtree sync state: one row per record sent (or tried) to Peachtree by the
+// Peachtree Sync desktop app. A record with no row here (or a FAILED row) is
+// still waiting. Never cleared by year-end or factory reset, so old records
+// are not sent twice.
+enum PeachtreeSyncStatus {
+  SENT // written straight into Peachtree
+  EXPORTED // written to a CSV file for Peachtree's import
+  FAILED // tried and failed; shown again as waiting
+  SKIPPED // staff chose not to send it
+}
+
+model PeachtreeLink {
+  id          String              @id @default(uuid()) @map("_id") @db.Char(36)
+  // customer | vendor | item | sale | saleCredit | purchase | purchasePayment
+  entityType  String              @map("entity_type") @db.VarChar(32)
+  // id of the record here (purchasePayment: "<purchaseId>#<n>")
+  localId     String              @map("local_id") @db.VarChar(80)
+  peachtreeId String?             @map("peachtree_id") @db.VarChar(40)
+  status      PeachtreeSyncStatus
+  method      String?             @db.VarChar(16) // DIRECT | CSV | MANUAL
+  // purchasePayment: the amount sent in this payment
+  amount      Decimal?            @db.Decimal(14, 2)
+  attempts    Int                 @default(0)
+  lastError   String?             @map("last_error") @db.Text
+  fileName    String?             @map("file_name") @db.VarChar(255)
+  syncedAt    DateTime?           @map("synced_at")
+  createdAt   DateTime            @default(now()) @map("created_at")
+  updatedAt   DateTime            @updatedAt @map("updated_at")
+
+  @@unique([entityType, localId])
+  @@index([entityType, peachtreeId])
+  @@index([status])
+  @@map("peachtree_links")
+}
+
 model Notification {
   id                String @id @default(uuid()) @map("_id") @db.Char(36)
   title             String
