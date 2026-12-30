@@ -22,6 +22,7 @@ export interface ITransferItem {
 }
 export interface ITransfer {
   id: string;
+  shortCode?: string; // automatic number, e.g. shown when there is no reference
   reference?: string;
   sourceType: TransferEntityType;
   sourceStoreId?: string;

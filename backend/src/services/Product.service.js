@@ -683,6 +683,7 @@ const getAllSubProducts = async (userId) => {
     const subProductsWithDetailedStock = validSubProducts.map((subProduct) => {
       const shopStocks = {};
       const storeStocks = {};
+      const heldShopIds = new Set(); // shops that have had it before
 
       let totalShopStock = 0;
       let totalStoreStock = 0;
@@ -704,6 +705,7 @@ const getAllSubProducts = async (userId) => {
           if (batch.ShopStock && batch.ShopStock.length > 0) {
             batch.ShopStock.forEach((shopStock) => {
               const shopName = shopMap[shopStock.shopId];
+              heldShopIds.add(shopStock.shopId);
               if (shopName) {
                 shopStocks[shopName] =
                   (shopStocks[shopName] || 0) + shopStock.quantity;
@@ -733,6 +735,7 @@ const getAllSubProducts = async (userId) => {
         if (shop) {
           shopStocksWithBranch[shopName] = {
             quantity,
+            hasHeldIt: heldShopIds.has(shop.id),
             branchId: shop.branch?.id,
             branchName: shop.branch?.name,
           };

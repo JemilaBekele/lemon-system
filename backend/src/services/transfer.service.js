@@ -339,6 +339,7 @@ const getAllTransfers = async ({
     const nameMatch = { name: { contains: term } };
     whereClause.OR = [
       { reference: { contains: term } },
+      { shortCode: { contains: term } },
       { sourceStore: nameMatch },
       { sourceShop: nameMatch },
       { destStore: nameMatch },

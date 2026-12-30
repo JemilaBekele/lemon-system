@@ -98,6 +98,7 @@ export interface IStockSummary {
   shopStocks: {
     [shopName: string]: {
       quantity: number;
+      hasHeldIt?: boolean; // sub-product list only: the shop has had it before
       branchId?: string;
       branchName?: string;
     };

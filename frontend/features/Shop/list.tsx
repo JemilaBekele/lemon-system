@@ -1488,12 +1488,10 @@ const Cart = ({
                       <TableCell className='font-medium'>{index + 1}</TableCell>
                       <TableCell className='whitespace-normal'>
                         <div>
-                          <div className='font-medium'>{item.product.name}</div>
-                          {item.subProduct && (
-                            <div className='text-muted-foreground text-xs'>
-                              {item.subProduct.name}
-                            </div>
-                          )}
+                          {/* The option's name is enough here; hover shows the product */}
+                          <div className='font-medium' title={item.product.name}>
+                            {item.subProduct?.name || item.product.name}
+                          </div>
                           {item.needsOption && (
                             <button
                               type='button'

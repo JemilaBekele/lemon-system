@@ -26,10 +26,7 @@ import {
 } from '@/components/ui/select';
 import { getStores } from '@/service/store';
 import { getShops } from '@/service/shop';
-import {
-  getProductBatches,
-  getUnitOfMeasuresByProductId
-} from '@/service/Product';
+import { getProductBatches } from '@/service/Product';
 import { useCallback, useEffect, useState } from 'react';
 import { IconTrash } from '@tabler/icons-react';
 import { getAvailableProductsBySource } from '@/service/productBatchService';
@@ -47,7 +44,6 @@ interface FormItemType {
   productId: string;
   subProductId?: string;
   batchId: string;
-  unitOfMeasureId: string;
   quantity: number | string;
 }
 
@@ -105,16 +101,11 @@ export default function StockCorrectionForm({
   const [batches, setBatches] = useState<{ [key: string]: IProductBatch[] }>(
     {}
   );
-  const [unitsOfMeasure, setUnitsOfMeasure] = useState<{
-    [key: string]: IUnitOfMeasure[];
-  }>({});
   const [isMounted, setIsMounted] = useState(false);
   const [loadingBatches, setLoadingBatches] = useState<{
     [key: string]: boolean;
   }>({});
-  const [loadingUOM, setLoadingUOM] = useState<{ [key: string]: boolean }>({});
   const [loadingProducts, setLoadingProducts] = useState(false);
-  const [initialItemsLoaded, setInitialItemsLoaded] = useState(false);
   const router = useRouter();
 
   // Initialize form without Zod
@@ -129,9 +120,8 @@ export default function StockCorrectionForm({
         productId: item.productId.toString(),
         subProductId: item.subProductId?.toString() || '',
         batchId: item.batchId?.toString() || '',
-        unitOfMeasureId: item.unitOfMeasureId.toString(),
         quantity: Number(item.quantity)
-      })) || [{ productId: '', subProductId: '', batchId: '', unitOfMeasureId: '', quantity: '' }]
+      })) || [{ productId: '', subProductId: '', batchId: '', quantity: '' }]
     }
   });
 
@@ -169,11 +159,6 @@ export default function StockCorrectionForm({
           errors.items[index] = errors.items[index] || {};
           errors.items[index].productId = 'Product is required';
         }
-        if (!item.unitOfMeasureId) {
-          errors.items = errors.items || {};
-          errors.items[index] = errors.items[index] || {};
-          errors.items[index].unitOfMeasureId = 'Unit of measure is required';
-        }
         if (item.quantity === '' || item.quantity === null || item.quantity === undefined) {
           errors.items = errors.items || {};
           errors.items[index] = errors.items[index] || {};
@@ -193,27 +178,6 @@ export default function StockCorrectionForm({
     }
 
     return errors;
-  };
-
-  // Helper function to calculate available quantity in selected unit
-  const calculateAvailableQuantity = (
-    storeStockItem: StoreStockItem | undefined,
-    selectedUnitOfMeasureId: string
-  ) => {
-    if (!storeStockItem || !selectedUnitOfMeasureId) return 0;
-
-    const baseQuantity = storeStockItem.quantity;
-    
-    // Since there's only one unit per product, no conversion needed
-    // Just return the base quantity if the unit matches
-    const selectedUnit = unitsOfMeasure[storeStockItem.product.id]?.find(
-      (unit: IUnitOfMeasure) => unit.id === selectedUnitOfMeasureId
-    );
-
-    if (!selectedUnit) return baseQuantity;
-
-    // No conversion - just return the quantity as is
-    return baseQuantity;
   };
 
   // Helper function to get unique products from storeStockItems
@@ -295,34 +259,6 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
     fetchData();
   }, []);
 
-  const fetchUnitsOfMeasure = useCallback(
-    async (productId: string) => {
-      if (!productId) return;
-
-      if (!unitsOfMeasure[productId] && !loadingUOM[productId]) {
-        setLoadingUOM((prev) => ({ ...prev, [productId]: true }));
-        try {
-          const uomData = await getUnitOfMeasuresByProductId(productId);
-
-          if (Array.isArray(uomData)) {
-            setUnitsOfMeasure((prev) => ({ ...prev, [productId]: uomData }));
-          } else {
-            setUnitsOfMeasure((prev) => ({
-              ...prev,
-              [productId]: uomData ? [uomData] : []
-            }));
-          }
-        } catch  {
-          toast.error('Failed to load units of measure');
-          setUnitsOfMeasure((prev) => ({ ...prev, [productId]: [] }));
-        } finally {
-          setLoadingUOM((prev) => ({ ...prev, [productId]: false }));
-        }
-      }
-    },
-    [unitsOfMeasure, loadingUOM]
-  );
-
   const fetchBatches = useCallback(
     async (productId: string) => {
       if (!batches[productId]) {
@@ -339,20 +275,6 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
     },
     [batches]
   );
-
-  // Load units for initial items when editing
-  useEffect(() => {
-    if (isEdit && initialData && !initialItemsLoaded) {
-      const loadInitialUnits = async () => {
-        for (const item of initialData.items) {
-          const productId = item.productId.toString();
-          await fetchUnitsOfMeasure(productId);
-        }
-        setInitialItemsLoaded(true);
-      };
-      loadInitialUnits();
-    }
-  }, [isEdit, initialData, initialItemsLoaded, fetchUnitsOfMeasure]);
 
   useEffect(() => {
     const fetchProductsFromLocation = async () => {
@@ -386,8 +308,6 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
     locationId,
     form,
     isEdit,
-    initialItemsLoaded,
-    fetchUnitsOfMeasure,
     fetchBatches
   ]);
 
@@ -551,13 +471,11 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
                             productId: '',
                             subProductId: '',
                             batchId: '',
-                            unitOfMeasureId: '',
                             quantity: ''
                           }
                         ]);
                         setStoreStockItems([]);
                         setBatches({});
-                        setUnitsOfMeasure({});
                       }}
                     >
                       <FormControl>
@@ -603,13 +521,11 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
                             productId: '',
                             subProductId: '',
                             batchId: '',
-                            unitOfMeasureId: '',
                             quantity: ''
                           }
                         ]);
                         setStoreStockItems([]);
                         setBatches({});
-                        setUnitsOfMeasure({});
                       }}
                     >
                       <FormControl>
@@ -703,11 +619,10 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
         {loadingProducts && <div></div>}
         <FormControl>
           <div className='space-y-4'>
-            <div className='grid grid-cols-7 gap-4 text-sm font-semibold text-gray-700 dark:text-gray-300'>
+            <div className='grid grid-cols-6 gap-4 text-sm font-semibold text-gray-700 dark:text-gray-300'>
               <div>Product</div>
               <div>Sub-product</div>
               <div>Batch</div>
-              <div>Unit</div>
               <div>Quantity</div>
               <div>Available</div>
               <div>Action</div>
@@ -726,7 +641,7 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
 
               const uniqueProducts = getUniqueProducts();
               const productOptions =
-                isEdit && initialItemsLoaded
+                isEdit
                   ? [
                       ...uniqueProducts.map((storeStockItem) => ({
                         value: storeStockItem.product.id.toString(),
@@ -785,24 +700,19 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
               return (
                 <div
                   key={index}
-                  className='grid grid-cols-7 items-center gap-4'
+                  className='grid grid-cols-6 items-center gap-4'
                 >
                   <div>
                     <Select
                       instanceId={`product-select-${index}`}
                       options={productOptions}
-                      onChange={async (newValue) => {
+                      onChange={(newValue) => {
                         // The quantity stays as the user typed it
                         updateItem(index, {
                           productId: newValue?.value || '',
                           subProductId: '',
-                          batchId: '',
-                          unitOfMeasureId: ''
+                          batchId: ''
                         });
-
-                        if (newValue?.value) {
-                          await fetchUnitsOfMeasure(newValue.value);
-                        }
                       }}
                       value={
                         productOptions.find(
@@ -832,8 +742,7 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
                       onChange={(newValue) => {
                         updateItem(index, {
                           subProductId: newValue?.value || '',
-                          batchId: '',
-                          unitOfMeasureId: ''
+                          batchId: ''
                         });
                       }}
                       value={
@@ -857,7 +766,6 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
                         updateItem(index, {
                           batchId: newValue?.value || '',
                           ...(selectedStock && {
-                            unitOfMeasureId: selectedStock.unitOfMeasure?.id || '',
                             subProductId: selectedStock.batch.subProduct?.id || ''
                           })
                         });
@@ -870,50 +778,6 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
                       isDisabled={!item.productId}
                       styles={isDark ? darkStyles : {}}
                     />
-                  </div>
-
-                  <div>
-                    <Select
-                      instanceId={`unit-select-${index}`}
-                      options={
-                        unitsOfMeasure[item.productId]?.map(
-                          (unit) => ({
-                            value: unit.id.toString(),
-                            label: unit.name
-                          })
-                        ) || []
-                      }
-                      onChange={(newValue) => {
-                        updateItem(index, {
-                          unitOfMeasureId: newValue?.value || ''
-                        });
-                      }}
-                      value={
-                        unitsOfMeasure[item.productId]
-                          ?.map((u) => ({
-                            value: u.id.toString(),
-                            label: u.name
-                          }))
-                          .find(
-                            (u) => u.value === item.unitOfMeasureId
-                          ) ||
-                        (item.unitOfMeasureId
-                          ? {
-                              value: item.unitOfMeasureId,
-                              label: 'Loading...'
-                            }
-                          : null)
-                      }
-                      placeholder='Select unit'
-                      isSearchable
-                      isDisabled={!item.productId}
-                      styles={isDark ? darkStyles : {}}
-                    />
-                    {itemError?.unitOfMeasureId && (
-                      <p className='text-sm font-medium text-destructive mt-1'>
-                        {itemError.unitOfMeasureId.message}
-                      </p>
-                    )}
                   </div>
 
                   <div>
@@ -984,7 +848,6 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
                       productId: '',
                       subProductId: '',
                       batchId: '',
-                      unitOfMeasureId: '',
                       quantity: ''
                     }
                   ]);

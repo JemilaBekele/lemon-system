@@ -877,12 +877,11 @@ const onSubmit = async (data: FormData) => {
                   <FormControl>
                     <div className='space-y-4'>
                       {/* Updated grid columns */}
-                      <div className='grid grid-cols-6 gap-4 text-sm font-semibold text-gray-700 dark:text-gray-300'>
+                      <div className='grid grid-cols-5 gap-4 text-sm font-semibold text-gray-700 dark:text-gray-300'>
                         <div>Product</div>
                         <div>Subproduct</div>
                         <div>Batch</div>
                         <div>Quantity</div>
-                        <div>Unit</div>
                         <div>Action</div>
                       </div>
 
@@ -934,7 +933,7 @@ const onSubmit = async (data: FormData) => {
                         return (
                           <div
                             key={index}
-                            className='grid grid-cols-6 items-center gap-4'
+                            className='grid grid-cols-5 items-center gap-4'
                           >
                             {/* Product Selector */}
                             <div>
@@ -1035,15 +1034,6 @@ const onSubmit = async (data: FormData) => {
                                 <p className='text-destructive mt-1 text-sm font-medium'>
                                   {rowError}
                                 </p>
-                              )}
-                            </div>
-
-                            {/* Unit of Measure Display */}
-                            <div className='text-muted-foreground text-sm'>
-                              {product?.unitOfMeasure ? (
-                                product.unitOfMeasure.name
-                              ) : (
-                                <span className='text-gray-400'>Select product</span>
                               )}
                             </div>
 

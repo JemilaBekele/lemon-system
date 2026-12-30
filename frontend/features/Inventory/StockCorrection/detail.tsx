@@ -238,7 +238,7 @@ const handleApprove = async () => {
         <div className='flex items-center gap-2'>
           <AlertTriangle className='text-primary h-5 w-5' />
           <span className='truncate'>
-            Stock Correction {stockCorrection.reference || ''}
+            Stock Correction {stockCorrection.reference || stockCorrection.shortCode || ''}
           </span>
         </div>
         <Badge
@@ -277,7 +277,7 @@ const handleApprove = async () => {
               <div>
                 <p className='font-medium text-sm'>Reference:</p>
                 <p className='text-muted-foreground text-sm truncate'>
-                  {stockCorrection.reference || 'N/A'}
+                  {stockCorrection.reference || stockCorrection.shortCode || 'N/A'}
                 </p>
               </div>
             </div>

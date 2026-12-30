@@ -254,13 +254,6 @@ const createStockCorrection = async (stockCorrectionBody, userId) => {
       );
     }
 
-    if (!item.unitOfMeasureId) {
-      throw new ApiError(
-        httpStatus.BAD_REQUEST,
-        `Item ${index + 1}: unitOfMeasureId is required`,
-      );
-    }
-
     if (
       item.quantity === undefined ||
       item.quantity === null ||
@@ -298,6 +291,11 @@ const createStockCorrection = async (stockCorrectionBody, userId) => {
       unitOfMeasureId: true,
     },
   });
+
+  // A product has one unit, so every line uses it (whatever the client sent)
+  const productUnits = new Map(
+    products.map((product) => [product.id, product.unitOfMeasureId]),
+  );
 
   // Fetch subproducts to validate they exist and belong to correct products
   const subProducts = await prisma.subProduct.findMany({
@@ -385,7 +383,7 @@ const createStockCorrection = async (stockCorrectionBody, userId) => {
           productId: item.productId,
           subProductId: item.subProductId || null,
           batchId: item.batchId || null,
-          unitOfMeasureId: item.unitOfMeasureId,
+          unitOfMeasureId: productUnits.get(item.productId),
           quantity: item.quantity,
         })),
       },
@@ -467,13 +465,6 @@ const updateStockCorrection = async (
       );
     }
 
-    if (!item.unitOfMeasureId) {
-      throw new ApiError(
-        httpStatus.BAD_REQUEST,
-        `Item ${index + 1}: unitOfMeasureId is required`,
-      );
-    }
-
     if (
       item.quantity === undefined ||
       item.quantity === null ||
@@ -508,8 +499,14 @@ const updateStockCorrection = async (
     },
     select: {
       id: true,
+      unitOfMeasureId: true,
     },
   });
+
+  // A product has one unit, so every line uses it (whatever the client sent)
+  const productUnits = new Map(
+    products.map((product) => [product.id, product.unitOfMeasureId]),
+  );
 
   // Fetch subproducts to validate they exist and belong to correct products
   const subProducts = await prisma.subProduct.findMany({
@@ -619,7 +616,7 @@ const updateStockCorrection = async (
             productId: item.productId,
             subProductId: item.subProductId || null,
             batchId: item.batchId || null,
-            unitOfMeasureId: item.unitOfMeasureId,
+            unitOfMeasureId: productUnits.get(item.productId),
             quantity: item.quantity,
           })),
         },

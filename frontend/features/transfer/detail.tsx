@@ -312,7 +312,7 @@ const TransferDetailPage: React.FC<TransferViewProps> = ({ id }) => {
         <CardHeader>
           <CardTitle className='flex items-center gap-2 text-2xl font-bold'>
             <ArrowRightLeft className='text-primary' />
-            Transfer {transfer.reference || ''}
+            Transfer {transfer.reference || transfer.shortCode || ''}
             <Badge
               variant={
                 transfer.status === TransferStatus.COMPLETED
@@ -350,7 +350,7 @@ const TransferDetailPage: React.FC<TransferViewProps> = ({ id }) => {
                   <Package className='text-muted-foreground h-4 w-4' />
                   <p>
                     <span className='font-medium'>Reference:</span>{' '}
-                    {transfer.reference || 'N/A'}
+                    {transfer.reference || transfer.shortCode || 'N/A'}
                   </p>
                 </div>
                 <div className='flex items-center gap-2'>

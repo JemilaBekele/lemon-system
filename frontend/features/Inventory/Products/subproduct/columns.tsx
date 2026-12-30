@@ -7,6 +7,14 @@ import { DataTableColumnHeader } from '@/components/ui/table/data-table-column-h
 import { CalendarDays, Package, Store, ShoppingCart, Boxes, Tag } from 'lucide-react';
 import { SubproductCellAction } from './cell-action'; // Update to subproduct cell action
 import { ISubProduct } from '@/models/Product';
+import { getShopLevel, getTotalLevel, StockBadge } from '../stock-level';
+
+// The warning quantity is set on the product and used for each of its options
+const getStockItem = (subProduct: ISubProduct) => ({
+  isActive: subProduct.isActive && subProduct.product?.isActive !== false,
+  warningQuantity: subProduct.product?.warningQuantity,
+  totalStock: subProduct.stockSummary?.totalStock ?? 0
+});
 
 export const SubproductColumns: ColumnDef<ISubProduct>[] = [
   {
@@ -33,6 +41,7 @@ export const SubproductColumns: ColumnDef<ISubProduct>[] = [
           >
             {row.original.name}
           </Link>
+          <StockBadge level={getTotalLevel(getStockItem(row.original))} />
         </div>
         <div className='flex items-center gap-2 text-xs text-gray-500'>
           <Tag className='h-3 w-3' />
@@ -75,22 +84,40 @@ export const SubproductColumns: ColumnDef<ISubProduct>[] = [
       const shopStocks = row.original.stockSummary?.shopStocks || {};
       return (
         <div className='space-y-1'>
-          {Object.entries(shopStocks).map(([shopName, stockInfo]: [string, any]) => (
-            <div key={shopName} className='text-sm'>
-              <div className='flex items-center gap-1'>
-                <ShoppingCart className='h-3 w-3 text-blue-500' />
+          {Object.entries(shopStocks).map(([shopName, stockInfo]) => {
+            const quantity = stockInfo?.quantity || 0;
+            const level = getShopLevel(
+              getStockItem(row.original),
+              quantity,
+              quantity > 0 || !!stockInfo?.hasHeldIt
+            );
+            return (
+              <div
+                key={shopName}
+                className={`flex items-center gap-1 text-sm ${level ? 'text-red-600 dark:text-red-400' : ''}`}
+              >
+                <ShoppingCart
+                  className={`h-3 w-3 ${level ? '' : 'text-blue-500'}`}
+                />
                 <span className='font-medium'>{shopName}:</span>
-                <span className='text-muted-foreground ml-1'>
-                  {stockInfo?.quantity || 0}
+                <span
+                  className={`ml-1 ${level ? 'font-bold' : 'text-muted-foreground'}`}
+                >
+                  {quantity}
                 </span>
                 {stockInfo?.branchName && (
                   <span className='text-muted-foreground ml-1 text-xs'>
                     ({stockInfo.branchName})
                   </span>
                 )}
+                {level && (
+                  <span className='text-xs font-semibold'>
+                    {level === 'out' ? 'Out' : 'Low'}
+                  </span>
+                )}
               </div>
-            </div>
-          ))}
+            );
+          })}
           {Object.keys(shopStocks).length === 0 && (
             <span className='text-muted-foreground text-sm'>No shop stock</span>
           )}
@@ -233,7 +260,11 @@ export const SubproductColumns: ColumnDef<ISubProduct>[] = [
                 <Package className='h-3 w-3 text-amber-500' />
                 <span>Total :</span>
               </div>
-              <span className='text-lg'>{totalCombined}</span>
+              <span
+                className={`text-lg ${getTotalLevel(getStockItem(row.original)) ? 'text-red-600 dark:text-red-400' : ''}`}
+              >
+                {totalCombined}
+              </span>
             </div>
           </div>
         </div>

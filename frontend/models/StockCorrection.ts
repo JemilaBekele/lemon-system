@@ -59,6 +59,7 @@ export interface IStockCorrection {
   purchase: IPurchase;
   transfer: ITransfer;
 
+  shortCode?: string; // automatic number, e.g. shown when there is no reference
   reference?: string;
   notes?: string;
 

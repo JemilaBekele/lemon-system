@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { ColumnDef } from '@tanstack/react-table';
 import { DataTableColumnHeader } from '@/components/ui/table/data-table-column-header';
 import { CalendarDays } from 'lucide-react';
@@ -10,12 +11,20 @@ import { TransferCellAction } from './cell-action';
 // ✅ Transfer Table Columns
 export const transferColumns: ColumnDef<ITransfer>[] = [
   {
-    accessorKey: 'reference',
+    id: 'reference',
+    // The reference is optional: fall back to the automatic number
+    accessorFn: (transfer) => transfer.reference || transfer.shortCode || 'View',
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title='Reference' />
     ),
-    cell: ({ cell }) => (
-      <div>{cell.getValue<ITransfer['reference']>() ?? '-'}</div>
+    cell: ({ cell, row }) => (
+      <Link
+        href={`/dashboard/Transfer/view?id=${row.original.id}`}
+        className='text-primary font-medium hover:underline'
+        title='View details'
+      >
+        {cell.getValue<string>()}
+      </Link>
     ),
     enableColumnFilter: true
   },

@@ -68,6 +68,7 @@ export default function StockCorrectionsListingPage() {
   const filteredData = result.stockCorrections.filter(
     (item) =>
       item.reference?.toLowerCase().includes(search.toLowerCase()) ||
+      item.shortCode?.toLowerCase().includes(search.toLowerCase()) ||
       item.reason?.toLowerCase().includes(search.toLowerCase())
   );
 
