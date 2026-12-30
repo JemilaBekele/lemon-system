@@ -20,8 +20,6 @@ import {
   Truck,
   CreditCard,
   AlertTriangle,
-  Plus,
-  Minus,
   Printer,
   Eye,
   Lock,
@@ -49,7 +47,6 @@ import {
   getSellId,
   partialSaleDelivery
 } from '@/service/Sell';
-import { deliverAllSaleItems, completeSaleDelivery } from '@/service/Sell';
 import {
   approveSellStockCorrection,
   deleteSellStockCorrection,
@@ -59,7 +56,14 @@ import {
 import { unlockSellById } from '@/service/Sell';
 import { AlertModal } from '@/components/modal/alert-modal';
 import ScanPackPanel from './ScanPackPanel';
-import { lineLabel, scannedCodesFor, type ScanCounts } from '@/lib/packScan';
+import {
+  deliveryItemsFor,
+  scannedBatches,
+  scannedCount,
+  type PackBatches,
+  type ScanCounts
+} from '@/lib/packScan';
+import { getPackBatches } from '@/service/barcode';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -70,16 +74,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from '@/components/ui/alert-dialog';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter
-} from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { getAvailableBatchesByProductAndShop } from '@/service/shop';
 
 type SaleViewProps = {
   id?: string;
@@ -105,216 +99,6 @@ interface PrintableSaleData {
   printedAt: string;
 }
 
-type DeliveryMode = 'all' | 'partial' | 'complete';
-
-// Batch related types
-interface IBatch {
-  id: string;
-  batchNumber: string;
-  expiryDate: string;
-  product: {
-    id: string;
-    name: string;
-    subCategoryId?: string;
-    subCategory?: {
-      id: string;
-      name: string;
-    };
-    unitOfMeasure: {
-      name: string;
-    };
-  };
-  ShopStock: Array<{
-    quantity: number;
-    unitOfMeasure: {
-      name: string;
-    };
-  }>;
-}
-
-interface BatchAssignment {
-  batchId: string;
-  quantity: number;
-  batchNumber: string;
-  availableQuantity: number;
-}
-
-interface DeliveryItemData {
-  itemId: string;
-  batches: BatchAssignment[];
-}
-
-interface DeliveryData {
-  items: DeliveryItemData[];
-}
-
-// Create a separate component for Batch Item to avoid hooks inside map
-const BatchItem = ({
-  batch,
-  assignment,
-  availableQty,
-  maxAllowed,
-  isMaxReached,
-  remainingQuantity,
-  updateBatchQuantity,
-  removeBatchAssignment,
-  handleAssignAllToBatch,
-  availableBatches
-}: {
-  batch: IBatch;
-  assignment?: BatchAssignment;
-  availableQty: number;
-  maxAllowed: number;
-  isMaxReached: boolean;
-  remainingQuantity: number;
-  updateBatchQuantity: (batchId: string, newQuantity: number) => void;
-  removeBatchAssignment: (batchId: string) => void;
-  handleAssignAllToBatch: (batchId: string, availableQty: number) => void;
-  availableBatches: IBatch[];
-}) => {
-  const [inputError, setInputError] = useState(false);
-
-  const handleIncrement = () => {
-    const newValue = (assignment?.quantity || 0) + 1;
-    if (newValue <= maxAllowed) {
-      updateBatchQuantity(batch.id, newValue);
-      setInputError(false);
-    } else {
-      setInputError(true);
-      toast.error(`Cannot assign more than ${maxAllowed} units to this batch`);
-    }
-  };
-
-  const handleDecrement = () => {
-    const newValue = (assignment?.quantity || 0) - 1;
-    updateBatchQuantity(batch.id, newValue);
-    setInputError(false);
-  };
-
-  const handleInputChange = (value: string) => {
-    const numValue = parseInt(value) || 0;
-
-    if (numValue > maxAllowed) {
-      setInputError(true);
-      toast.error(`Cannot assign more than ${maxAllowed} units to this batch`);
-    } else {
-      setInputError(false);
-      updateBatchQuantity(batch.id, numValue);
-    }
-  };
-
-  const handleInputBlur = () => {
-    const currentValue = assignment?.quantity || 0;
-    if (currentValue <= maxAllowed) {
-      setInputError(false);
-    }
-  };
-
-  return (
-    <div
-      key={batch.id}
-      className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 ${isMaxReached ? 'opacity-50' : ''}`}
-    >
-      <div className='min-w-0 flex-1'>
-        <div className='flex flex-wrap items-center gap-4'>
-          <div>
-            <p className='font-medium'>{batch.batchNumber}</p>
-            <p className='text-muted-foreground text-sm'>
-              Expires: {formatDate(batch.expiryDate)}
-            </p>
-            {batch.product.subCategory && (
-              <p className='text-xs text-muted-foreground'>
-                Subcategory: {batch.product.subCategory.name}
-              </p>
-            )}
-          </div>
-          <Badge variant='outline'>Available: {availableQty}</Badge>
-          {assignment?.quantity && (
-            <Badge variant='secondary'>Assigned: {assignment.quantity}</Badge>
-          )}
-        </div>
-      </div>
-      <div className='flex shrink-0 items-center gap-2'>
-        {/* Assign All Button */}
-        {remainingQuantity > 0 && availableQty > 0 && (
-          <Button
-            size='sm'
-            variant='outline'
-            onClick={() => handleAssignAllToBatch(batch.id, availableQty)}
-            disabled={isMaxReached || remainingQuantity === 0}
-            title={`Assign all remaining quantity (${remainingQuantity}) to this batch`}
-            className='border-green-200 bg-green-50 text-green-700 hover:bg-green-100'
-          >
-            <Check className='mr-1 h-3 w-3' />
-            Assign All ({Math.min(remainingQuantity, availableQty)})
-          </Button>
-        )}
-
-        <Button
-          size='sm'
-          variant='outline'
-          onClick={handleDecrement}
-          disabled={!assignment?.quantity || isMaxReached}
-        >
-          <Minus className='h-4 w-4' />
-        </Button>
-
-        {/* Input with validation */}
-        <Input
-          type='number'
-          className={`w-20 text-center ${inputError ? 'border-red-500 bg-red-50' : ''}`}
-          value={assignment?.quantity || 0}
-          onChange={(e) => handleInputChange(e.target.value)}
-          onBlur={handleInputBlur}
-          min={0}
-          max={maxAllowed}
-          disabled={isMaxReached && !assignment?.quantity}
-          title={
-            inputError
-              ? `Exceeds available quantity! Maximum: ${maxAllowed}`
-              : isMaxReached
-                ? 'Maximum quantity reached for this item'
-                : `Maximum: ${maxAllowed}`
-          }
-        />
-
-        {inputError && (
-          <div className='absolute -bottom-6 left-0 text-xs text-red-500'>
-            Max: {maxAllowed}
-          </div>
-        )}
-
-        <Button
-          size='sm'
-          variant='outline'
-          onClick={handleIncrement}
-          disabled={isMaxReached || (assignment?.quantity || 0) >= maxAllowed}
-          title={
-            isMaxReached
-              ? 'Maximum quantity reached for this item'
-              : `Maximum: ${maxAllowed}`
-          }
-        >
-          <Plus className='h-4 w-4' />
-        </Button>
-
-        {assignment?.quantity && (
-          <Button
-            size='sm'
-            variant='destructive'
-            onClick={() => {
-              removeBatchAssignment(batch.id);
-              setInputError(false);
-            }}
-          >
-            <X className='h-4 w-4' />
-          </Button>
-        )}
-      </div>
-    </div>
-  );
-};
-
 const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
   const [sale, setSale] = useState<ISell | null>(null);
   const [allSaleItems, setAllSaleItems] = useState<ISell | null>(null);
@@ -330,19 +114,9 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [deliveryDialog, setDeliveryDialog] = useState(false);
   const [unlockDialog, setUnlockDialog] = useState(false);
-  const [deliveryMode, setDeliveryMode] = useState<DeliveryMode | null>(null);
-  const [selectedItems, setSelectedItems] = useState<string[]>([]);
 
-  // Batch selection modal state
-  const [batchModalOpen, setBatchModalOpen] = useState(false);
-  const [currentItem, setCurrentItem] = useState<ISellItem | null>(null);
-  const [availableBatches, setAvailableBatches] = useState<IBatch[]>([]);
-  const [loadingBatches, setLoadingBatches] = useState(false);
-  const [batchAssignments, setBatchAssignments] = useState<BatchAssignment[]>(
-    []
-  );
-  const [deliveryData, setDeliveryData] = useState<DeliveryData>({ items: [] });
-  // Units scanned per line while packing
+  // Packing: the batches each line can come from, and the units scanned
+  const [packBatches, setPackBatches] = useState<PackBatches>({});
   const [scanCounts, setScanCounts] = useState<ScanCounts>({});
 
   // Stock correction state
@@ -480,6 +254,18 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
       setNetTotalAdjustment(null);
     }
   }, [allSaleItems, stockCorrections, calculateNetTotalAdjustment]);
+
+  const reloadPackBatches = useCallback(async () => {
+    const batches = id ? await getPackBatches(id) : {};
+    setPackBatches(batches);
+    return batches;
+  }, [id]);
+
+  useEffect(() => {
+    reloadPackBatches().catch(() =>
+      toast.error('Could not load the batches for packing')
+    );
+  }, [reloadPackBatches, refreshTrigger]);
 
   const getEditableItems = (): ISellItem[] => {
     if (!allSaleItems?.items || !sale?.items) return [];
@@ -961,264 +747,33 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
     `;
   };
 
-  // UPDATED: Open batch selection modal with subcategory filter
-  const openBatchModal = async (item: ISellItem) => {
-    if (!item.shop?.id || !item.product?.id) {
-      toast.error('Shop or product information missing');
-      return;
-    }
-
-    setCurrentItem(item);
-    setLoadingBatches(true);
-    setBatchModalOpen(true);
-
-    try {
-      // Get subCategoryId from the product if available
-      const subCategoryId = item.product?.subCategory?.id || item.product?.subCategoryId;
-      
-      const batchesData = await getAvailableBatchesByProductAndShop(
-        item.shop.id,
-        item.product.id,
-        subCategoryId // Pass subCategoryId if available
-      );
-      
-      setAvailableBatches(batchesData.batches || []);
-
-      const existingAssignments =
-        deliveryData.items.find((i) => i.itemId === item.id)?.batches || [];
-      setBatchAssignments(existingAssignments);
-    } catch {
-      toast.error('Failed to load available batches');
-    } finally {
-      setLoadingBatches(false);
-    }
-  };
-
-  const getRemainingQuantity = () => {
-    if (!currentItem) return 0;
-    const totalAssigned = batchAssignments.reduce(
-      (sum, b) => sum + b.quantity,
-      0
-    );
-    return Math.max(0, currentItem.quantity - totalAssigned);
-  };
-
-  const getMaxQuantityForBatch = (batchId: string, availableQty: number) => {
-    const remainingQty = getRemainingQuantity();
-    const currentAssignment = batchAssignments.find(
-      (b) => b.batchId === batchId
-    );
-    const currentQty = currentAssignment?.quantity || 0;
-
-    return Math.min(availableQty, currentQty + remainingQty);
-  };
-
-  const updateBatchQuantity = (batchId: string, newQuantity: number) => {
-    const batch = availableBatches.find((b) => b.id === batchId);
-    if (!batch) return;
-
-    const availableQty = batch.ShopStock[0]?.quantity || 0;
-    const maxAllowed = getMaxQuantityForBatch(batchId, availableQty);
-
-    const validatedQuantity = Math.max(0, Math.min(newQuantity, maxAllowed));
-
-    setBatchAssignments((prev) => {
-      const existing = prev.find((b) => b.batchId === batchId);
-      if (existing) {
-        return prev.map((b) =>
-          b.batchId === batchId ? { ...b, quantity: validatedQuantity } : b
-        );
-      } else {
-        return [
-          ...prev,
-          {
-            batchId,
-            quantity: validatedQuantity,
-            batchNumber: batch.batchNumber,
-            availableQuantity: availableQty
-          }
-        ];
-      }
-    });
-  };
-
-  const removeBatchAssignment = (batchId: string) => {
-    setBatchAssignments((prev) => prev.filter((b) => b.batchId !== batchId));
-  };
-
-  const clearBatchAssignments = () => {
-    setBatchAssignments([]);
-    toast.success('Cleared all batch assignments');
-  };
-
-  const saveBatchAssignments = () => {
-    if (!currentItem) return;
-
-    const totalAssignedQuantity = batchAssignments.reduce(
-      (sum, b) => sum + b.quantity,
-      0
-    );
-
-    if (totalAssignedQuantity !== currentItem.quantity) {
-      toast.error(
-        `Total assigned quantity (${totalAssignedQuantity}) must match item quantity (${currentItem.quantity})`
-      );
-      return;
-    }
-
-    const invalidAssignment = batchAssignments.find(
-      (b) => b.quantity > b.availableQuantity
-    );
-    if (invalidAssignment) {
-      toast.error(
-        `Quantity for batch ${invalidAssignment.batchNumber} exceeds available stock`
-      );
-      return;
-    }
-
-    setDeliveryData((prev) => ({
-      items: [
-        ...prev.items.filter((i) => i.itemId !== currentItem.id),
-        {
-          itemId: currentItem.id,
-          batches: batchAssignments
-        }
-      ]
-    }));
-
-    if (!selectedItems.includes(currentItem.id)) {
-      setSelectedItems((prev) => [...prev, currentItem.id]);
-    }
-
-    setBatchModalOpen(false);
-    toast.success('Batch assignments saved successfully');
-  };
-
-  const getAssignedBatches = (itemId: string): BatchAssignment[] => {
-    return deliveryData.items.find((i) => i.itemId === itemId)?.batches || [];
-  };
-
-  const getTotalAssignedQuantity = (itemId: string): number => {
-    return getAssignedBatches(itemId).reduce((sum, b) => sum + b.quantity, 0);
-  };
-
-  const clearItemBatchAssignments = (itemId: string) => {
-    setDeliveryData((prev) => ({
-      items: prev.items.filter((i) => i.itemId !== itemId)
-    }));
-
-    setSelectedItems((prev) => prev.filter((id) => id !== itemId));
-
-    toast.success('Cleared batch assignments for this item');
-  };
-
-  const clearAllBatchAssignments = () => {
-    setDeliveryData({ items: [] });
-    setSelectedItems([]);
-    toast.success('Cleared all batch assignments');
-  };
-
-  const handleDelivery = async (mode: DeliveryMode) => {
-    if (!id) return;
-
-    const itemsWithoutAssignments = selectedItems.filter(
-      (itemId) =>
-        !deliveryData.items.some((i) => i.itemId === itemId) ||
-        deliveryData.items.find((i) => i.itemId === itemId)?.batches.length ===
-          0
-    );
-
-    if (itemsWithoutAssignments.length > 0) {
-      toast.error(
-        'Please assign batches for all selected items before delivery'
-      );
-      return;
-    }
-
-    const invalidItems = selectedItems.filter((itemId) => {
-      const item = sale?.items?.find((i) => i.id === itemId);
-      const assignedQuantity = getTotalAssignedQuantity(itemId);
-      return item && assignedQuantity !== item.quantity;
-    });
-
-    if (invalidItems.length > 0) {
-      toast.error('Assigned batch quantities must match item quantities');
-      return;
-    }
-
-    // Every unit going out must have been scanned (the server checks it too)
-    const notScanned = selectedItems
-      .map((itemId) => allSaleItems?.items?.find((i) => i.id === itemId))
-      .filter((item): item is ISellItem => !!item)
-      .filter((item) => (scanCounts[item.id] || 0) !== item.quantity);
-    if (notScanned.length > 0) {
-      toast.error(
-        `Scan all items first: ${notScanned
-          .map(
-            (item) =>
-              `${lineLabel(item)} ${scanCounts[item.id] || 0}/${item.quantity}`
-          )
-          .join(', ')}`
-      );
-      return;
-    }
-
-    setDeliveryMode(mode);
-    setDeliveryDialog(true);
-  };
+  // Lines whose every unit is scanned, with the batches they are taken from
+  const itemsToDeliver = deliveryItemsFor(
+    getEditableItems(),
+    packBatches,
+    scanCounts
+  );
 
   const confirmDelivery = async () => {
-    if (!id || !deliveryMode) return;
+    if (!id || itemsToDeliver.length === 0) return;
 
     if (actionLockRef.current) return;
     actionLockRef.current = true;
     setUpdating(true);
     try {
-      const itemsToDeliver = deliveryData.items
-        .filter((item) => selectedItems.includes(item.itemId))
-        .map((item) => {
-          const saleItem = allSaleItems?.items?.find((i) => i.id === item.itemId);
-          return saleItem
-            ? { ...item, scannedCodes: scannedCodesFor(saleItem, scanCounts) }
-            : item;
-        });
-
-      const deliveryPayload = {
+      const updatedSale = await partialSaleDelivery(id, {
         items: itemsToDeliver
-      };
-
-      let updatedSale;
-
-      switch (deliveryMode) {
-        case 'all':
-          updatedSale = await deliverAllSaleItems(id, deliveryPayload);
-          break;
-        case 'complete':
-          updatedSale = await completeSaleDelivery(id, deliveryPayload);
-          break;
-        case 'partial':
-          updatedSale = await partialSaleDelivery(id, deliveryPayload);
-          break;
-        default:
-          throw new Error('Invalid delivery mode');
-      }
-
+      });
       setSale(updatedSale);
       toast.success(`Sale delivered successfully`);
-      setRefreshTrigger((prev) => prev + 1);
-      setSelectedItems([]);
-      setDeliveryData({ items: [] });
       setScanCounts({});
+      setRefreshTrigger((prev) => prev + 1);
     } catch (error: any) {
-      toast.error(
-        error.response?.data?.message ||
-          `Failed to ${deliveryMode} deliver sale`
-      );
+      toast.error(error.response?.data?.message || 'Failed to deliver sale');
     } finally {
       actionLockRef.current = false;
       setUpdating(false);
       setDeliveryDialog(false);
-      setDeliveryMode(null);
     }
   };
 
@@ -1310,48 +865,11 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
     }
   };
 
-  const handleItemSelection = (itemId: string) => {
-    setSelectedItems((prev) =>
-      prev.includes(itemId)
-        ? prev.filter((id) => id !== itemId)
-        : [...prev, itemId]
-    );
-  };
-
-  const handleSelectAll = () => {
-    const editableItems = getEditableItems();
-    const undeliveredItemIds = editableItems
-      .filter((item) => item.itemSaleStatus !== ItemSaleStatus.DELIVERED)
-      .map((item) => item.id);
-
-    if (selectedItems.length === undeliveredItemIds.length) {
-      setSelectedItems([]);
-    } else {
-      setSelectedItems(undeliveredItemIds);
-    }
-  };
+  const getAssignedBatches = (itemId: string) =>
+    scannedBatches(itemId, packBatches, scanCounts);
 
   const getProductName = (item: ISellItem): string => {
     return item.product?.name || 'Unknown Product';
-  };
-
-  const handleAssignAllToBatch = (batchId: string, availableQty: number) => {
-    const batch = availableBatches.find((b) => b.id === batchId);
-    if (!batch) return;
-
-    const remainingQuantity = getRemainingQuantity();
-    const quantityToAssign = Math.min(remainingQuantity, availableQty);
-
-    if (quantityToAssign <= 0) {
-      toast.error('No quantity available to assign');
-      return;
-    }
-
-    updateBatchQuantity(batchId, quantityToAssign);
-
-    toast.success(
-      `Assigned ${quantityToAssign} units to batch ${batch.batchNumber}`
-    );
   };
 
   if (loading) {
@@ -1384,16 +902,17 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
       (item) => item.itemSaleStatus !== ItemSaleStatus.DELIVERED
     ).length || 0;
 
-  const allSelectedItemsHaveBatches =
-    selectedItems.length > 0 &&
-    selectedItems.every((itemId) => {
-      const assignments = getAssignedBatches(itemId);
-      const item = editableItems.find((i) => i.id === itemId);
-      return (
-        assignments.length > 0 &&
-        assignments.reduce((sum, b) => sum + b.quantity, 0) === item?.quantity
-      );
-    });
+  const isDeliverable = [
+    SaleStatus.APPROVED,
+    SaleStatus.PARTIALLY_DELIVERED
+  ].includes(allSaleItems.saleStatus);
+  const scannedAny = editableItems.some(
+    (item) => scannedCount(scanCounts, item.id) > 0
+  );
+  const partlyScanned = editableItems.filter((item) => {
+    const scanned = scannedCount(scanCounts, item.id);
+    return scanned > 0 && scanned < item.quantity;
+  });
 
   const getStatusVariant = (
     status: SaleStatus
@@ -1588,216 +1107,19 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
         }
       />
 
-      <Dialog open={batchModalOpen} onOpenChange={setBatchModalOpen}>
-        <DialogContent className='max-h-[90vh] overflow-x-hidden overflow-y-auto sm:max-w-3xl'>
-          <DialogHeader>
-            {/* Right padding keeps a long title clear of the close button */}
-            <div className='flex items-start gap-4 pr-8'>
-              {currentItem?.product?.imageUrl && (
-                <div className='relative h-20 w-20 shrink-0'>
-                  <Image
-                    src={normalizeImagePath(currentItem.product.imageUrl)}
-                    alt={currentItem.product.name}
-                    fill
-                    className='rounded-lg border object-cover'
-                    sizes='80px'
-                    onError={(e) => {
-                      e.currentTarget.src = '/clinic1.jpg';
-                    }}
-                  />
-                </div>
-              )}
-              <div className='flex-1'>
-                <DialogTitle className='text-xl'>
-                  Assign Batches for {currentItem?.product?.name}
-                  {currentItem?.product?.subCategory && (
-                    <Badge variant='outline' className='ml-2'>
-                      {currentItem.product.subCategory.name}
-                    </Badge>
-                  )}
-                </DialogTitle>
-                <DialogDescription className='mt-2 space-y-2'>
-                  Assign quantities to available batches. Total assigned
-                  quantity must equal {currentItem?.quantity}.
-                  {currentItem?.product?.subCategory && (
-                    <div className='text-sm text-muted-foreground'>
-                      Filtering batches by subcategory: {currentItem.product.subCategory.name}
-                    </div>
-                  )}
-                  <div className='rounded bg-blue-50 p-2 text-sm text-blue-700'>
-                    <strong>
-                      Remaining to assign: {getRemainingQuantity()}
-                    </strong>
-                  </div>
-                </DialogDescription>
-              </div>
-            </div>
-          </DialogHeader>
-
-          {loadingBatches ? (
-            <div className='flex items-center justify-center py-8'>
-              <Loader2 className='mr-2 h-8 w-8 animate-spin' />
-              <p>Loading available batches...</p>
-            </div>
-          ) : (
-            <div className='space-y-6'>
-              <div>
-                <h4 className='mb-3 font-semibold'>Available Batches</h4>
-                <div className='max-h-60 space-y-2 overflow-y-auto'>
-                  {availableBatches.map((batch) => {
-                    const assignment = batchAssignments.find(
-                      (b) => b.batchId === batch.id
-                    );
-                    const availableQty = batch.ShopStock[0]?.quantity || 0;
-                    const maxAllowed = getMaxQuantityForBatch(
-                      batch.id,
-                      availableQty
-                    );
-                    const isMaxReached =
-                      maxAllowed === 0 && !assignment?.quantity;
-                    const remainingQuantity = getRemainingQuantity();
-
-                    return (
-                      <BatchItem
-                        key={batch.id}
-                        batch={batch}
-                        assignment={assignment}
-                        availableQty={availableQty}
-                        maxAllowed={maxAllowed}
-                        isMaxReached={isMaxReached}
-                        remainingQuantity={remainingQuantity}
-                        updateBatchQuantity={updateBatchQuantity}
-                        removeBatchAssignment={removeBatchAssignment}
-                        handleAssignAllToBatch={handleAssignAllToBatch}
-                        availableBatches={availableBatches}
-                      />
-                    );
-                  })}
-                </div>
-                {availableBatches.length === 0 && (
-                  <p className='text-muted-foreground py-4 text-center'>
-                    No available batches found
-                  </p>
-                )}
-              </div>
-
-              {batchAssignments.length > 0 && (
-                <div className='border-t pt-4'>
-                  <div className='flex items-center justify-between mb-3'>
-                    <h4 className='font-semibold'>Current Assignments</h4>
-                    <Button
-                      variant='destructive'
-                      size='sm'
-                      onClick={clearBatchAssignments}
-                    >
-                      <Trash2 className='mr-1 h-3 w-3' />
-                      Clear All
-                    </Button>
-                  </div>
-                  <div className='space-y-2'>
-                    {batchAssignments.map((assignment) => (
-                      <div
-                        key={assignment.batchId}
-                        className='bg-muted flex items-center justify-between rounded p-2'
-                      >
-                        <div>
-                          <span className='font-medium'>
-                            {assignment.batchNumber}
-                          </span>
-                          <span className='text-muted-foreground ml-2 text-sm'>
-                            (max: {assignment.availableQuantity})
-                          </span>
-                        </div>
-                        <span>{assignment.quantity} units</span>
-                      </div>
-                    ))}
-                    <div className='flex items-center justify-between border-t pt-2 font-semibold'>
-                      <span>Total Assigned:</span>
-                      <span
-                        className={
-                          getRemainingQuantity() === 0
-                            ? 'text-green-600'
-                            : 'text-amber-600'
-                        }
-                      >
-                        {batchAssignments.reduce(
-                          (sum, b) => sum + b.quantity,
-                          0
-                        )}{' '}
-                        / {currentItem?.quantity}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          <DialogFooter className='flex flex-col gap-2 sm:flex-row'>
-            <Button variant='outline' onClick={() => setBatchModalOpen(false)}>
-              Cancel
-            </Button>
-            {batchAssignments.length > 0 && (
-              <Button
-                variant='destructive'
-                onClick={clearBatchAssignments}
-              >
-                <Trash2 className='mr-2 h-4 w-4' />
-                Clear
-              </Button>
-            )}
-            <Button
-              onClick={saveBatchAssignments}
-              disabled={
-                batchAssignments.reduce((sum, b) => sum + b.quantity, 0) !==
-                  currentItem?.quantity ||
-                batchAssignments.some(
-                  (assignment) =>
-                    assignment.quantity > assignment.availableQuantity
-                )
-              }
-              className={
-                batchAssignments.some(
-                  (assignment) =>
-                    assignment.quantity > assignment.availableQuantity
-                )
-                  ? 'bg-red-500 hover:bg-red-600'
-                  : ''
-              }
-            >
-              Save Assignments
-              {batchAssignments.some(
-                (assignment) =>
-                  assignment.quantity > assignment.availableQuantity
-              ) && (
-                <span className='ml-2 text-xs'>⚠️ Some batches exceeded!</span>
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
       <AlertDialog open={deliveryDialog} onOpenChange={setDeliveryDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {deliveryMode === 'all'
-                ? 'Confirm Complete Delivery'
-                : deliveryMode === 'complete'
-                  ? 'Confirm Complete Delivery'
-                  : 'Confirm Partial Delivery'}
+              Confirm Delivery
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {deliveryMode === 'all'
-                ? 'Are you sure you want to deliver ALL items of this sale? This action cannot be undone.'
-                : deliveryMode === 'complete'
-                  ? `Are you sure you want to deliver ${selectedItems.length} selected item(s)? This will mark the sale as COMPLETELY delivered.`
-                  : `Are you sure you want to  deliver ${selectedItems.length} item(s)? The sale will be marked as  DELIVERED.`}
+              {`Are you sure you want to deliver ${itemsToDeliver.length} item(s)? This action cannot be undone.`}
 
-              {selectedItems.length > 0 && (
+              {itemsToDeliver.length > 0 && (
                 <div className='bg-muted mt-4 rounded p-3'>
                   <p className='mb-2 font-medium'>Items to be delivered:</p>
-                  {selectedItems.map((itemId) => {
+                  {itemsToDeliver.map(({ itemId }) => {
                     const item = editableItems.find((i) => i.id === itemId);
                     const assignments = getAssignedBatches(itemId);
                     return (
@@ -1997,19 +1319,21 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
 
           {allSaleItems.items && allSaleItems.items.length > 0 ? (
             <div className='space-y-6'>
-              {!isImmutable && hasUndeliveredItems && (
+              {isDeliverable && hasUndeliveredItems && (
                   <ScanPackPanel
                     items={editableItems}
+                    batches={packBatches}
+                    reloadBatches={reloadPackBatches}
                     counts={scanCounts}
                     onCountsChange={setScanCounts}
                   />
                 )}
-              {!isImmutable && selectedItems.length > 0 && (
+              {isDeliverable && itemsToDeliver.length > 0 && (
                 <Card className='border-green-200 bg-green-50 shadow-lg dark:border-green-900 dark:bg-green-950'>
                   <CardHeader className='pb-3'>
                     <CardTitle className='flex items-center gap-2 text-xl font-bold text-green-800 dark:text-green-300'>
                       <Truck className='h-5 w-5' />
-                      Deliver Selected Items
+                      Deliver Scanned Items
                     </CardTitle>
                   </CardHeader>
 
@@ -2017,15 +1341,15 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
                     <div className='flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center'>
                       <div className='space-y-2'>
                         <p className='font-medium text-green-700 dark:text-green-400'>
-                          {selectedItems.length} item(s) selected for delivery
+                          {itemsToDeliver.length} item(s) fully scanned
                         </p>
 
-                        {!allSelectedItemsHaveBatches && (
+                        {partlyScanned.length > 0 && (
                           <div className='flex items-center gap-2 text-sm text-amber-600 dark:text-amber-400'>
                             <AlertTriangle className='h-4 w-4' />
                             <span>
-                              Some selected items don&apos;t have complete batch
-                              assignments
+                              {partlyScanned.length} item(s) only partly scanned:
+                              they stay pending
                             </span>
                           </div>
                         )}
@@ -2033,14 +1357,14 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
 
                       <div className='flex flex-col gap-2 sm:flex-row'>
                         <Button
-                          onClick={() => handleDelivery('partial')}
-                          disabled={updating || !allSelectedItemsHaveBatches}
+                          onClick={() => setDeliveryDialog(true)}
+                          disabled={updating}
                           variant='default'
                           className='bg-green-600 hover:bg-green-700 dark:bg-green-700 dark:hover:bg-green-800'
                           size='xxl'
                         >
                           <Truck className='mr-2 h-10 w-5' />
-                          Deliver Selected ({selectedItems.length})
+                          Deliver Scanned ({itemsToDeliver.length})
                         </Button>
                       </div>
                     </div>
@@ -2055,65 +1379,36 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
                       <Truck className='h-5 w-5 text-green-600' />
                       Your Shop Items - Ready for Delivery
                     </h3>
-                    <div className='flex gap-2'>
-                      {selectedItems.length > 0 && (
-                        <Button
-                          variant='destructive'
-                          size='sm'
-                          onClick={clearAllBatchAssignments}
-                          disabled={updating}
-                        >
-                          <Trash2 className='mr-1 h-3 w-3' />
-                          Clear All
-                        </Button>
-                      )}
-                      {hasUndeliveredItems && (
-                        <Button
-                          variant='outline'
-                          size='sm'
-                          onClick={handleSelectAll}
-                          disabled={updating}
-                        >
-                          {selectedItems.length === undeliveredItemsCount
-                            ? 'Deselect All'
-                            : 'Select All'}
-                        </Button>
-                      )}
-                    </div>
+                    {scannedAny && (
+                      <Button
+                        variant='destructive'
+                        size='sm'
+                        onClick={() => setScanCounts({})}
+                        disabled={updating}
+                      >
+                        <Trash2 className='mr-1 h-3 w-3' />
+                        Clear all scans
+                      </Button>
+                    )}
                   </div>
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        {hasUndeliveredItems && (
-                          <TableHead className='w-12.5'>
-                            <Checkbox
-                              checked={
-                                selectedItems.length ===
-                                  undeliveredItemsCount &&
-                                undeliveredItemsCount > 0
-                              }
-                              onCheckedChange={handleSelectAll}
-                              disabled={updating}
-                            />
-                          </TableHead>
-                        )}
                         <TableHead>Product</TableHead>
                         <TableHead className='whitespace-nowrap text-xs md:text-sm'>SubProduct</TableHead>
-                        <TableHead>Batch Assignment</TableHead>
+                        <TableHead>Batch (from scan)</TableHead>
                         <TableHead>Shop</TableHead>
                         <TableHead>Unit</TableHead>
                         <TableHead>Quantity</TableHead>
                         <TableHead>Unit Price</TableHead>
                         <TableHead>Total Price</TableHead>
                         <TableHead>Status</TableHead>
-                        {hasUndeliveredItems && <TableHead>Action</TableHead>}
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {editableItems.map((item: ISellItem) => {
-                        const isSelected = selectedItems.includes(item.id);
                         const assignedBatches = getAssignedBatches(item.id);
-                        const totalAssigned = getTotalAssignedQuantity(item.id);
+                        const totalAssigned = scannedCount(scanCounts, item.id);
                         const isFullyAssigned = totalAssigned === item.quantity;
 
                         const existingBatches = item.batches ?? [];
@@ -2132,22 +1427,6 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
                             key={item.id}
                             className='bg-green-50 dark:bg-green-950/40'
                           >
-                            {hasUndeliveredItems && (
-                              <TableCell>
-                                <Checkbox
-                                  checked={isSelected}
-                                  onCheckedChange={() =>
-                                    handleItemSelection(item.id)
-                                  }
-                                  disabled={
-                                    updating ||
-                                    item.itemSaleStatus ===
-                                      ItemSaleStatus.DELIVERED
-                                  }
-                                />
-                              </TableCell>
-                            )}
-
                             <TableCell className='font-medium'>
                               {getProductName(item)}
                             </TableCell>
@@ -2213,12 +1492,12 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
                                           : 'text-amber-600 dark:text-amber-400'
                                       } `}
                                     >
-                                      {totalAssigned}/{item.quantity} assigned
+                                      {totalAssigned}/{item.quantity} scanned
                                     </div>
                                   </>
                                 ) : (
                                   <span className='text-muted-foreground text-sm'>
-                                    Not assigned
+                                    Not scanned yet
                                   </span>
                                 )}
                                 {assignedBatches.length > 0 && (
@@ -2226,7 +1505,7 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
                                     size='sm'
                                     variant='ghost'
                                     className='mt-1 h-6 px-2 text-xs text-red-600 hover:text-red-700 hover:bg-red-50'
-                                    onClick={() => clearItemBatchAssignments(item.id)}
+                                    onClick={() => setScanCounts((prev) => ({ ...prev, [item.id]: {} }))}
                                     disabled={updating}
                                   >
                                     <Trash2 className='mr-1 h-3 w-3' />
@@ -2256,26 +1535,6 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
                               </Badge>
                             </TableCell>
 
-                            {hasUndeliveredItems && (
-                              <TableCell>
-                                {item.itemSaleStatus !==
-                                  ItemSaleStatus.DELIVERED && (
-                                  <div className='flex gap-1'>
-                                    <Button
-                                      size='sm'
-                                      variant='outline'
-                                      onClick={() => openBatchModal(item)}
-                                      disabled={updating}
-                                      className='hover:bg-green-100 dark:hover:bg-green-900'
-                                    >
-                                      {hasExistingBatches
-                                        ? 'Reassign Batches'
-                                        : 'Assign Batches'}
-                                    </Button>
-                                  </div>
-                                )}
-                              </TableCell>
-                            )}
                           </TableRow>
                         );
                       })}

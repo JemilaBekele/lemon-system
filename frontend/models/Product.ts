@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { IBrand } from './Brand';
 import { ICategory } from './Category';
 import { IShop } from './shop';
 import { IShopStock } from './store';
@@ -57,6 +58,8 @@ export interface IProduct {
 
   categoryId: string;
   subCategoryId?: string;
+  brandId?: string | null;
+  brand?: IBrand | null;
     subProducts?: ISubProduct[];
 
   isActive: boolean;

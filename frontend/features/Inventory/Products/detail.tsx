@@ -80,6 +80,7 @@ interface ProductDetails {
       id: string;
       name: string;
     } | null;
+    brand?: { id: string; name: string } | null;
     unitOfMeasure: {
       id: string;
       name: string;
@@ -517,6 +518,12 @@ const ProductDetailsPage: React.FC<ProductDetailsProps> = ({ productId }) => {
                 <p className='font-medium'>Sub Category</p>
                 <p className='text-muted-foreground'>
                   {product.subCategory?.name || 'N/A'}
+                </p>
+              </div>
+              <div>
+                <p className='font-medium'>Brand</p>
+                <p className='text-muted-foreground'>
+                  {product.brand?.name || 'N/A'}
                 </p>
               </div>
               {/* Sub-products carry their own prices, so the product-level ones are hidden */}

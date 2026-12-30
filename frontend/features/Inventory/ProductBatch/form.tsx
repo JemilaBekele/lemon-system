@@ -52,7 +52,7 @@ interface BatchFormData {
   price?: number;
   stock?: number;
   storeId?: string;
-  subProductId: string; // Made required
+  subProductId: string; // '' when the product has no subproducts
 }
 
 const ProductBatchForm: React.FC<ProductBatchFormProps> = ({ productId }) => {
@@ -61,7 +61,8 @@ const ProductBatchForm: React.FC<ProductBatchFormProps> = ({ productId }) => {
   const [stores, setStores] = useState<IStore[]>([]);
   const [subProducts, setSubProducts] = useState<ISubProduct[]>([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [isLoadingSubProducts, setIsLoadingSubProducts] = useState(false);
+  const [isLoadingSubProducts, setIsLoadingSubProducts] = useState(true);
+  const [subProductsFailed, setSubProductsFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [selectedSubProductId, setSelectedSubProductId] = useState<string | null>(null);
@@ -72,15 +73,17 @@ const ProductBatchForm: React.FC<ProductBatchFormProps> = ({ productId }) => {
     const fetchSubProducts = async () => {
       try {
         setIsLoadingSubProducts(true);
-        const subProductsData = await getSubProductsByProductId(productId);
-        console.log('Fetched subproducts:', subProductsData);
+        const subProductsData = (
+          await getSubProductsByProductId(productId)
+        ).filter((subProduct) => subProduct.isActive);
         setSubProducts(subProductsData);
         
-        // If there are subproducts, select the first one by default
-        if (subProductsData.length > 0) {
-          setSelectedSubProductId(subProductsData[0].id);
-        }
+        // Select the first subproduct by default; without any, '' stands for
+        // the product itself
+        setSelectedSubProductId(subProductsData[0]?.id ?? '');
+        setSubProductsFailed(false);
       } catch (err) {
+        setSubProductsFailed(true);
         console.error('Failed to load subproducts:', err);
       } finally {
         setIsLoadingSubProducts(false);
@@ -131,7 +134,7 @@ const ProductBatchForm: React.FC<ProductBatchFormProps> = ({ productId }) => {
 
   // Get batches for selected subproduct
   const getBatchesForSelectedSubProduct = () => {
-    if (!selectedSubProductId) return [];
+    if (selectedSubProductId === null) return [];
     return batches.filter(batch => batch.subProductId === selectedSubProductId);
   };
 
@@ -246,7 +249,7 @@ const ProductBatchForm: React.FC<ProductBatchFormProps> = ({ productId }) => {
     try {
       // Validate that all batches have subproducts
       const batchesWithoutSubproduct = batches.filter(b => !b.subProductId);
-      if (batchesWithoutSubproduct.length > 0) {
+      if (subProducts.length > 0 && batchesWithoutSubproduct.length > 0) {
         setError('All batches must be assigned to a subproduct');
         setIsLoading(false);
         return;
@@ -265,7 +268,7 @@ const ProductBatchForm: React.FC<ProductBatchFormProps> = ({ productId }) => {
         price: batch.price,
         stock: batch.stock,
         storeId: batch.storeId,
-        subProductId: batch.subProductId // Now required
+        subProductId: batch.subProductId || undefined
       }));
 
       await createProductBatch(productId, batchesData);
@@ -273,8 +276,10 @@ const ProductBatchForm: React.FC<ProductBatchFormProps> = ({ productId }) => {
       setTimeout(() => {
         router.push(`/dashboard/Products`);
       }, 2000);
-    } catch (err) {
-      setError('Failed to create product batches');
+    } catch (err: any) {
+      setError(
+        err?.response?.data?.message || 'Failed to create product batches'
+      );
       console.error('Error creating batches:', err);
     } finally {
       setIsLoading(false);
@@ -285,16 +290,16 @@ const ProductBatchForm: React.FC<ProductBatchFormProps> = ({ productId }) => {
     return <div>Loading form...</div>;
   }
 
-  // If no subproducts exist, show message
-  if (!isLoadingSubProducts && subProducts.length === 0) {
+  // Without the list we cannot tell whether a subproduct is required
+  if (subProductsFailed) {
     return (
       <Card className='mx-auto w-full'>
         <CardContent className='py-10'>
           <div className='text-center'>
             <AlertCircle className='mx-auto h-12 w-12 text-muted-foreground mb-4' />
-            <h3 className='text-lg font-semibold mb-2'>No Sub Products Found</h3>
+            <h3 className='text-lg font-semibold mb-2'>Could not load subproducts</h3>
             <p className='text-muted-foreground mb-4'>
-              This product doesn&apos;t have any sub products. Please add sub products first before creating batches.
+              Check your connection and open this page again.
             </p>
             <Button onClick={() => router.push(`/dashboard/Products`)}>
               Go Back to Products
@@ -305,9 +310,15 @@ const ProductBatchForm: React.FC<ProductBatchFormProps> = ({ productId }) => {
     );
   }
 
+  const hasSubProducts = subProducts.length > 0;
+  const selectedName =
+    subProducts.find((s) => s.id === selectedSubProductId)?.name ??
+    'this product';
+
   return (
     <div className='flex h-[calc(100vh-120px)] gap-4'>
       {/* Left Sidebar - Subproducts List */}
+      {(isLoadingSubProducts || hasSubProducts) && (
       <Card className='w-80 shrink-0'>
         <CardHeader>
           <CardTitle className='text-lg flex items-center gap-2'>
@@ -361,6 +372,7 @@ const ProductBatchForm: React.FC<ProductBatchFormProps> = ({ productId }) => {
           </ScrollArea>
         </CardContent>
       </Card>
+      )}
 
       {/* Right Content - Batches for selected subproduct */}
       <Card className='flex-1'>
@@ -369,17 +381,17 @@ const ProductBatchForm: React.FC<ProductBatchFormProps> = ({ productId }) => {
             <div>
               <CardTitle className='flex items-center gap-2'>
                 <span>Batches for</span>
-                {selectedSubProductId && (
+                {selectedSubProductId !== null && (
                   <Badge variant='outline' className='text-base py-1'>
-                    {subProducts.find(s => s.id === selectedSubProductId)?.name}
+                    {selectedName}
                   </Badge>
                 )}
               </CardTitle>
               <p className='text-sm text-muted-foreground mt-1'>
-                Create and manage batches for this subproduct
+                Create and manage batches for this {hasSubProducts ? 'subproduct' : 'product'}
               </p>
             </div>
-            {selectedSubProductId && (
+            {selectedSubProductId !== null && (
               <Button 
                 type='button' 
                 onClick={() => addBatch(selectedSubProductId)} 
@@ -387,7 +399,7 @@ const ProductBatchForm: React.FC<ProductBatchFormProps> = ({ productId }) => {
                 size='sm'
               >
                 <Plus className='mr-2 h-4 w-4' />
-                Add Batch for {subProducts.find(s => s.id === selectedSubProductId)?.name}
+                Add Batch for {selectedName}
               </Button>
             )}
           </div>
@@ -408,7 +420,7 @@ const ProductBatchForm: React.FC<ProductBatchFormProps> = ({ productId }) => {
               </Alert>
             )}
 
-            {!selectedSubProductId ? (
+            {selectedSubProductId === null ? (
               <div className='text-center py-10 text-muted-foreground'>
                 <Package className='mx-auto h-12 w-12 mb-4 opacity-50' />
                 <p>Select a subproduct from the sidebar to start creating batches</p>
@@ -420,7 +432,7 @@ const ProductBatchForm: React.FC<ProductBatchFormProps> = ({ productId }) => {
                     <Package className='mx-auto h-12 w-12 mb-4 text-muted-foreground' />
                     <h3 className='text-lg font-semibold mb-2'>No batches yet</h3>
                     <p className='text-muted-foreground mb-4'>
-                      Create your first batch for {subProducts.find(s => s.id === selectedSubProductId)?.name}
+                      Create your first batch for {selectedName}
                     </p>
                     <Button
                       type='button'

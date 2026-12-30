@@ -59,6 +59,7 @@ const getAllSellsUser = async (
       success: true,
       sells: response.data.sells || [],
       count: response.data.count || 0,
+      historyMonths: response.data.historyMonths,
       meta: response.data.meta || {},
     };
   } catch (error: any) {
@@ -1599,6 +1600,7 @@ const OrderScreen = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const sells = data?.sells || [];
   const totalCount = data?.count || 0;
+  const historyMonths = data?.historyMonths;
   // const meta = data?.meta || {};
 
   // UPDATED: Check if any filters are active
@@ -1811,7 +1813,9 @@ const OrderScreen = () => {
             My Sales
           </Text>
           <Text fontSize={13} color={C.muted}>
-            Orders you have created
+            {historyMonths
+              ? `Orders you created in the last ${historyMonths === 1 ? 'month' : `${historyMonths} months`}, plus older unfinished ones`
+              : 'Orders you have created'}
           </Text>
         </YStack>
 

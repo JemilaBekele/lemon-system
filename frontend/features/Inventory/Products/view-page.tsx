@@ -8,6 +8,8 @@ import { ICategory } from '@/models/Category';
 import { IUnitOfMeasure } from '@/models/UnitOfMeasure';
 import { IShop } from '@/models/shop';
 import { getCategories, getSubCategories } from '@/service/Category';
+import { getBrands } from '@/service/Brand';
+import { IBrand } from '@/models/Brand';
 import { getUnitsOfMeasure } from '@/service/UnitOfMeasure';
 import { normalizeImagePath } from '@/lib/norm';
 import { getShopallapi } from '@/service/shop';
@@ -23,6 +25,7 @@ type TProductPageData = {
   categories: ICategory[];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   subCategories: any[];
+  brands: IBrand[];
   unitsOfMeasure: IUnitOfMeasure[];
   shops: IShop[];
 };
@@ -55,16 +58,18 @@ export default function ProductViewPage({ productId }: TProductViewPageProps) {
       loadProduct(),
       getCategories(),
       getSubCategories(),
+      getBrands(),
       getUnitsOfMeasure(),
       getShopallapi()
     ])
-      .then(([product, categories, subCategories, unitsOfMeasure, shops]) => {
+      .then(([product, categories, subCategories, brands, unitsOfMeasure, shops]) => {
         if (cancelled) return;
         setData({
           id: productId,
           product,
           categories,
           subCategories,
+          brands,
           unitsOfMeasure,
           shops
         });
@@ -94,6 +99,7 @@ export default function ProductViewPage({ productId }: TProductViewPageProps) {
       pageTitle={pageTitle}
       categories={data.categories}
       subCategories={data.subCategories}
+      brands={data.brands}
       unitsOfMeasure={data.unitsOfMeasure}
       shops={data.shops}
     />

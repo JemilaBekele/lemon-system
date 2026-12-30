@@ -1,14 +1,77 @@
 const httpStatus = require('http-status');
-const { subMonths } = require('date-fns');
+const { startOfDay, subMonths } = require('date-fns');
 const { getIO } = require('../socket/s');
 const ApiError = require('../utils/ApiError');
 const prisma = require('./prisma');
 const { runStockTransaction } = require('../utils/stockTransaction');
+const { assertLinesHaveSubProduct } = require('../utils/batchSubProduct');
 const { verifyDeliveryScans } = require('./barcode.service');
 const {
   getAccessibleLocations,
   getShopNotificationRecipients,
+  isAdminUser,
 } = require('../utils/accessibleLocations');
+
+// Sales that still need work: their creator sees them however old they are
+const UNFINISHED_SALE_STATUSES = [
+  'NOT_APPROVED',
+  'APPROVED',
+  'PARTIALLY_DELIVERED',
+];
+
+// The user's own sales they may see: everything inside their sales history
+// (set on the employee form), plus unfinished sales of any age
+const getSalesHistoryWindow = async (userId) => {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { salesHistoryMonths: true },
+  });
+  if (!user) throw new ApiError(httpStatus.NOT_FOUND, 'User not found');
+  const historyStart = startOfDay(
+    subMonths(new Date(), user.salesHistoryMonths),
+  );
+  return {
+    historyMonths: user.salesHistoryMonths,
+    historyStart,
+    ownSales: {
+      createdById: userId,
+      OR: [
+        { createdAt: { gte: historyStart } },
+        { saleStatus: { in: UNFINISHED_SALE_STATUSES } },
+      ],
+    },
+  };
+};
+
+// The creator of a finished sale may not open it once it is older than their
+// sales history, unless they may view all sales
+const assertWithinSalesHistory = async (sell, userId) => {
+  if (sell.createdById !== userId) return;
+  if (UNFINISHED_SALE_STATUSES.includes(sell.saleStatus)) return;
+  const { historyMonths, historyStart } = await getSalesHistoryWindow(userId);
+  if (sell.createdAt >= historyStart) return;
+
+  const viewer = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      admin: true,
+      role: {
+        select: {
+          name: true,
+          permissions: {
+            where: { permission: { name: 'VIEW_ALL_SELLS' } },
+            select: { id: true },
+          },
+        },
+      },
+    },
+  });
+  if (isAdminUser(viewer) || viewer.role.permissions.length > 0) return;
+  throw new ApiError(
+    httpStatus.FORBIDDEN,
+    `You can only see your sales from the last ${historyMonths} month(s)`,
+  );
+};
 
 const getSellById = async (identifier) => {
   const sell = await prisma.sell.findFirst({
@@ -588,6 +651,8 @@ const createSell = async (sellBody, userId) => {
       );
     }
 
+    await assertLinesHaveSubProduct(items);
+
     // Fetch products with their additional prices and unit of measure
     console.log('🔍 Fetching products...');
     const products = await prisma.product.findMany({
@@ -1087,6 +1152,8 @@ const updateSell = async (sellId, sellBody, userId) => {
       );
     }
 
+    await assertLinesHaveSubProduct(items);
+
     console.log('🔍 Fetching products for update...');
     const products = await prisma.product.findMany({
       where: { id: { in: productIds } },
@@ -1278,7 +1345,7 @@ const updateSell = async (sellId, sellBody, userId) => {
       0,
     );
     const discount = newDiscount;
-    const vat = restSellBody.vat || existingSell.vat || 0;
+    const vat = Number(restSellBody.vat ?? existingSell.vat ?? 0);
     const grandTotal = subTotal - discount + vat;
 
     console.log('💰 Calculated totals for update:', {
@@ -1344,7 +1411,7 @@ const updateSell = async (sellId, sellBody, userId) => {
           saleDate: restSellBody.saleDate
             ? new Date(restSellBody.saleDate)
             : existingSell.saleDate,
-          notes: restSellBody.notes || existingSell.notes,
+          notes: restSellBody.notes ?? existingSell.notes,
           updatedById: userId,
           items: {
             create: enhancedItems.map((item) => ({
@@ -1647,9 +1714,9 @@ const completeSaleDelivery = async (saleId, deliveryData, userId) => {
   }
 
   // Every sale is packed by scanning (online orders and shop sales): each
-  // unit must have been scanned with its line's barcode, so a look-alike item
-  // can't go out by mistake
-  verifyDeliveryScans(deliveryData.items, sell.items);
+  // unit must have been scanned with the label of the batch it is taken from,
+  // so a wrong item or a wrong batch can't go out by mistake
+  await verifyDeliveryScans(deliveryData.items, sell.items);
 
   return runStockTransaction(async (tx) => {
     // Compare-and-set on the sale row first: re-checks the status atomically
@@ -2392,10 +2459,9 @@ const getAllSellsuser = async ({
     throw new Error('User ID is required');
   }
 
-  // Initialize where clause with required condition
-  const whereClause = {
-    createdById: userId,
-  };
+  // Every query below starts from ownSales
+  const { historyMonths, ownSales } = await getSalesHistoryWindow(userId);
+  const whereClause = { ...ownSales };
 
   // DETECT DEFAULT VIEW: Check if any filters are applied
   const hasCustomerNameFilter = customerName && customerName.trim();
@@ -2409,14 +2475,9 @@ const getAllSellsuser = async ({
   if (isDefaultView) {
     // Get last 10 delivered sales
     const lastDeliveredQuery = {
-      createdById: userId,
+      ...ownSales,
       saleStatus: 'DELIVERED',
     };
-
-    // Add date filtering for delivered sales (last 3 months for performance)
-    const threeMonthsAgo = new Date();
-    threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
-    lastDeliveredQuery.createdAt = { gte: threeMonthsAgo };
 
     const [
       lastDeliveredSells,
@@ -2479,7 +2540,7 @@ const getAllSellsuser = async ({
       // Get all NOT_APPROVED sales
       prisma.sell.findMany({
         where: {
-          createdById: userId,
+          ...ownSales,
           saleStatus: 'NOT_APPROVED',
         },
         orderBy: { createdAt: 'desc' },
@@ -2531,7 +2592,7 @@ const getAllSellsuser = async ({
       // Get all PARTIALLY_DELIVERED sales
       prisma.sell.findMany({
         where: {
-          createdById: userId,
+          ...ownSales,
           saleStatus: 'PARTIALLY_DELIVERED',
         },
         orderBy: { createdAt: 'desc' },
@@ -2583,7 +2644,7 @@ const getAllSellsuser = async ({
       // Get all APPROVED sales
       prisma.sell.findMany({
         where: {
-          createdById: userId,
+          ...ownSales,
           saleStatus: 'APPROVED',
         },
         orderBy: { createdAt: 'desc' },
@@ -2635,7 +2696,7 @@ const getAllSellsuser = async ({
       // Get all CANCELLED sales
       prisma.sell.findMany({
         where: {
-          createdById: userId,
+          ...ownSales,
           saleStatus: 'CANCELLED',
         },
         orderBy: { createdAt: 'desc' },
@@ -2697,8 +2758,11 @@ const getAllSellsuser = async ({
     // Sort by createdAt descending
     allSells.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
-    // Apply the limit for default view
-    const limitedSells = allSells.slice(0, limit);
+    // Apply the limit for default view, but never drop an unfinished sale
+    const limitedSells = allSells.filter(
+      (sell, position) =>
+        position < limit || UNFINISHED_SALE_STATUSES.includes(sell.saleStatus),
+    );
 
     // Get counts for each status
     const [
@@ -2710,31 +2774,31 @@ const getAllSellsuser = async ({
     ] = await Promise.all([
       prisma.sell.count({
         where: {
-          createdById: userId,
+          ...ownSales,
           saleStatus: 'NOT_APPROVED',
         },
       }),
       prisma.sell.count({
         where: {
-          createdById: userId,
+          ...ownSales,
           saleStatus: 'PARTIALLY_DELIVERED',
         },
       }),
       prisma.sell.count({
         where: {
-          createdById: userId,
+          ...ownSales,
           saleStatus: 'APPROVED',
         },
       }),
       prisma.sell.count({
         where: {
-          createdById: userId,
+          ...ownSales,
           saleStatus: 'CANCELLED',
         },
       }),
       prisma.sell.count({
         where: {
-          createdById: userId,
+          ...ownSales,
           saleStatus: 'DELIVERED',
         },
       }),
@@ -2750,6 +2814,7 @@ const getAllSellsuser = async ({
         cancelledCount +
         deliveredCount,
       isDefaultView: true,
+      historyMonths,
       statusCounts: {
         NOT_APPROVED: notApprovedCount,
         PARTIALLY_DELIVERED: partiallyDeliveredCount,
@@ -2779,13 +2844,8 @@ const getAllSellsuser = async ({
 
   // Handle customer name filtering
   if (customerName && customerName.trim()) {
-    const customerNameLower = customerName.trim().toLowerCase();
-    whereClause.customer = {
-      name: {
-        contains: customerNameLower,
-        mode: 'insensitive',
-      },
-    };
+    // MySQL's default collation compares case-insensitively
+    whereClause.customer = { name: { contains: customerName.trim() } };
   }
 
   // Handle date filtering
@@ -2821,17 +2881,7 @@ const getAllSellsuser = async ({
         throw new Error('Invalid end date format');
       }
       endOfRange.setHours(23, 59, 59, 999);
-      const twelveMonthsAgo = new Date();
-      twelveMonthsAgo.setMonth(twelveMonthsAgo.getMonth() - 12);
-
-      whereClause.createdAt = {
-        gte: twelveMonthsAgo,
-        lte: endOfRange,
-      };
-    } else {
-      // When filtering without dates, show all records (no date limit)
-      // Remove this else block to show all records regardless of date when filtering
-      // If you want to keep some date limit for performance, you can adjust this
+      whereClause.createdAt = { lte: endOfRange };
     }
   } catch (error) {
     throw new Error(`Invalid date: ${error.message}`);
@@ -2893,6 +2943,7 @@ const getAllSellsuser = async ({
     count: sells.length,
     totalCount,
     isDefaultView: false,
+    historyMonths,
     // Note: When filtering, pagination metadata doesn't apply since we return all results
   };
 };
@@ -2980,7 +3031,9 @@ const getAllSellsuserweb = async ({
     throw new Error('User ID is required');
   }
 
-  // Date range on createdAt (whole days); no dates = the last 2 months
+  const { historyMonths, ownSales } = await getSalesHistoryWindow(userId);
+
+  // Date range on createdAt (whole days); no dates = everything in ownSales
   let createdAt;
   try {
     if (startDate && endDate) {
@@ -3010,16 +3063,14 @@ const getAllSellsuserweb = async ({
         throw new Error('Invalid end date format');
       }
       endOfRange.setHours(23, 59, 59, 999);
-      createdAt = { gte: subMonths(new Date(), 12), lte: endOfRange };
-    } else {
-      createdAt = { gte: subMonths(new Date(), 2) };
+      createdAt = { lte: endOfRange };
     }
   } catch (error) {
     throw new Error(`Invalid date: ${error.message}`);
   }
 
   // Scope of the counts: the user's own sales in the date range
-  const scope = { createdById: userId, createdAt };
+  const scope = { ...ownSales, createdAt };
 
   // The list: scope + every filter
   const filters = [scope];
@@ -3074,6 +3125,7 @@ const getAllSellsuserweb = async ({
     count, // sales matching every filter (for pagination)
     totalCount, // all of the user's sales in the date range
     statusCounts: toStatusCounts(statusGroups),
+    historyMonths,
     page: currentPage,
     limit: take,
   };
@@ -3718,6 +3770,7 @@ const unlockSell = async (id) => {
   return sell;
 };
 module.exports = {
+  assertWithinSalesHistory,
   // Also used for online orders from e-commerce
   generateInvoiceNumber,
   unlockSell,

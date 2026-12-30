@@ -14,7 +14,12 @@ import { deleteCustomer } from '@/service/customer';
 import { PermissionGuard } from '@/components/PermissionGuard';
 import { PERMISSIONS } from '@/stores/permissions';
 
-import { IconEdit, IconDotsVertical, IconTrash } from '@tabler/icons-react';
+import {
+  IconEdit,
+  IconDotsVertical,
+  IconHistory,
+  IconTrash
+} from '@tabler/icons-react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -66,6 +71,19 @@ export const CustomerCellAction: React.FC<CustomerCellActionProps> = ({
         </DropdownMenuTrigger>
         <DropdownMenuContent align='end'>
           <DropdownMenuLabel>Actions</DropdownMenuLabel>
+
+          <PermissionGuard
+            requiredPermission={PERMISSIONS.CUSTOMER.VIEW_ALL.name}
+            fallback='hide'
+          >
+            <DropdownMenuItem
+              onClick={() =>
+                router.push(`/dashboard/customer/${data.id}/history`)
+              }
+            >
+              <IconHistory className='mr-2 h-4 w-4' /> History
+            </DropdownMenuItem>
+          </PermissionGuard>
 
           <PermissionGuard
             requiredPermission={PERMISSIONS.CUSTOMER.UPDATE.name}

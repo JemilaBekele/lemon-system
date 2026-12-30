@@ -4,6 +4,7 @@ import { Heading } from '@/components/ui/heading';
 import { Separator } from '@/components/ui/separator';
 import { DataTableSkeleton } from '@/components/ui/table/data-table-skeleton';
 import UserTableAction from '@/features/Employee/components/employee-table-action';
+import PurchaseCategoryFilter from '@/features/purchase/category-filter';
 import PurchaseListingPage from '@/features/purchase/listing';
 import ImportPurchaseExcel from '@/features/purchase/import-excel';
 import { searchParamsCache } from '@/lib/searchparams';
@@ -52,7 +53,12 @@ export default async function PurchasePage(props: pageProps) {
           </PermissionGuard>
         </div>
         <Separator />
-        <UserTableAction />
+        <div className='flex flex-col md:flex-row md:items-end md:gap-4'>
+          <div className='flex-1'>
+            <UserTableAction />
+          </div>
+          <PurchaseCategoryFilter />
+        </div>
 
         <Suspense
           // key={key}

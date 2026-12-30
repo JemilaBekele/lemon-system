@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -43,6 +44,7 @@ interface FormData {
   userCode?: string;
   branchId?: string;
   roleId: string;
+  salesHistoryMonths: number | string; // string while typing
   status: 'Active' | 'Inactive' | 'Suspended';
   shopIds: string[];
   storeIds: string[];
@@ -76,6 +78,7 @@ export default function EmployeeForm({
       userCode: initialData?.userCode || '',
       branchId: initialData?.branchId || '',
       roleId: initialData?.roleId || initialData?.role?.id || '',
+      salesHistoryMonths: initialData?.salesHistoryMonths ?? 4,
       status: initialData?.status || 'Active',
       shopIds:
         initialData?.shopIds ||
@@ -170,6 +173,13 @@ export default function EmployeeForm({
       errors.roleId = 'Role is required.';
     }
 
+    // Sales history validation
+    const months = Number(data.salesHistoryMonths);
+    if (!Number.isInteger(months) || months < 1 || months > 120) {
+      errors.salesHistoryMonths =
+        'Enter a whole number of months from 1 to 120.';
+    }
+
     return errors;
   };
 
@@ -189,7 +199,10 @@ export default function EmployeeForm({
       }
 
       // Remove password field if it's empty during update
-      const submitData = { ...data };
+      const submitData = {
+        ...data,
+        salesHistoryMonths: Number(data.salesHistoryMonths)
+      };
       if (isUpdateMode && !submitData.password) {
         delete submitData.password;
       }
@@ -354,6 +367,25 @@ export default function EmployeeForm({
                         ))}
                       </SelectContent>
                     </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                name='salesHistoryMonths'
+                control={form.control}
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Sales History (months)</FormLabel>
+                    <FormControl>
+                      <Input type='number' min={1} max={120} step={1} {...field} />
+                    </FormControl>
+                    <FormDescription>
+                      How many months back this user can see their own sales, on
+                      the web and in the sales app. Unfinished sales always
+                      stay visible.
+                    </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}

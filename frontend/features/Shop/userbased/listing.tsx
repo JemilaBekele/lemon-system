@@ -22,6 +22,7 @@ type TLoadResult = {
   filteredCount: number;
   totalCount: number;
   statusCounts: Record<string, number>;
+  historyMonths?: number; // how far back this user may see
   error?: boolean;
 };
 
@@ -230,7 +231,8 @@ export default function SellListingPage() {
             salesData: res.data,
             filteredCount: res.filteredCount,
             totalCount: res.totalCount,
-            statusCounts: res.statusCounts
+            statusCounts: res.statusCounts,
+            historyMonths: res.historyMonths
           });
       })
       .catch(() => {
@@ -265,7 +267,8 @@ export default function SellListingPage() {
   // Counts come from the server and cover all of the user's sales in
   // the date range (not filtered by status or search)
   // ────────────────────────────────────────────────────────────────
-  const { salesData, filteredCount, totalCount, statusCounts } = result;
+  const { salesData, filteredCount, totalCount, statusCounts, historyMonths } =
+    result;
   const allStatusCounts = {
     [SaleStatus.APPROVED]: statusCounts[SaleStatus.APPROVED] ?? 0,
     [SaleStatus.NOT_APPROVED]: statusCounts[SaleStatus.NOT_APPROVED] ?? 0,
@@ -283,6 +286,14 @@ export default function SellListingPage() {
 
   return (
     <div className='space-y-6'>
+      {historyMonths ? (
+        <p className='text-muted-foreground text-sm'>
+          You can see your sales from the last{' '}
+          {historyMonths === 1 ? 'month' : `${historyMonths} months`}, plus any
+          older ones that are not finished yet.
+        </p>
+      ) : null}
+
       {/* Radio Group for Status Filter */}
       <RadioGroup
         defaultValue={statusFilter}

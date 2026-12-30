@@ -61,7 +61,8 @@ export default function ProductsListingPage() {
     (item) =>
       item.name.toLowerCase().includes(searchLower) ||
       item.generic?.toLowerCase().includes(searchLower) ||
-      item.productCode?.toLowerCase().includes(searchLower)
+      item.productCode?.toLowerCase().includes(searchLower) ||
+      item.brand?.name.toLowerCase().includes(searchLower)
   );
 
   const startIndex = (page - 1) * limit;

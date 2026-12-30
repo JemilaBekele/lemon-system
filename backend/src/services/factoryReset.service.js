@@ -41,6 +41,7 @@ const factoryReset = async () => {
     // Sub-products no longer cascade from products
     await prisma.subProduct.deleteMany();
     await prisma.product.deleteMany();
+    await prisma.brand.deleteMany();
     await prisma.subCategory.deleteMany();
     await prisma.category.deleteMany();
     await prisma.customer.deleteMany();

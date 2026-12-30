@@ -1,22 +1,19 @@
 'use client';
 
-// Main dashboard: stock management and sales. Finances (cost, profit,
+// Main dashboard: stock alerts, what sells and what waits for approval. Finances (cost, profit,
 // supplier payments) live in other software, so nothing here is about cost.
-// One date range + branch drives the sales numbers; stock alerts (expiring,
+// The date range drives best-selling and not-selling products; stock alerts (expiring,
 // low, out of stock) always show the stock as it is now.
 
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
-import { Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from 'recharts';
 import {
   AlertTriangle,
-  ArrowDownRight,
-  ArrowUpRight,
-  Boxes,
   CalendarClock,
   ClipboardCheck,
   PackageX,
-  RefreshCw
+  RefreshCw,
+  Store
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -42,12 +39,6 @@ import {
   TableHeader,
   TableRow
 } from '@/components/ui/table';
-import {
-  ChartConfig,
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent
-} from '@/components/ui/chart';
 import { Skeleton } from '@/components/ui/skeleton';
 import { getBusinessAnalyticsApi, IBusinessAnalytics } from '@/service/Report';
 import { getBranches } from '@/service/branch';
@@ -58,22 +49,7 @@ import { IBranch } from '@/models/Branch';
 const birr = (value: number) =>
   `${Math.round(value).toLocaleString('en-US')} birr`;
 
-const compact = (value: number) => {
-  const abs = Math.abs(value);
-  if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (abs >= 1_000) return `${(value / 1_000).toFixed(abs >= 10_000 ? 0 : 1)}K`;
-  return Math.round(value).toLocaleString('en-US');
-};
-
 const count = (value: number) => value.toLocaleString('en-US');
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const periodLabel = (period: string, granularity: 'day' | 'month') => {
-  const [y, m, d] = period.split('-').map(Number);
-  return granularity === 'month'
-    ? `${MONTHS[m - 1]} ${String(y).slice(2)}`
-    : `${MONTHS[m - 1]} ${d}`;
-};
 
 const longDate = (value: string) =>
   new Date(value).toLocaleDateString('en-US', {
@@ -154,46 +130,7 @@ type TLoadResult = {
   error?: string;
 };
 
-// ---------- sales chart: one measure at a time (never two y-axes) ----------
-
-type TMeasure = 'amount' | 'sales' | 'items';
-
-const MEASURES: { value: TMeasure; label: string; format: (n: number) => string }[] = [
-  { value: 'amount', label: 'Sales amount', format: birr },
-  { value: 'sales', label: 'Number of sales', format: count },
-  { value: 'items', label: 'Items sold', format: count }
-];
-
-// Validated categorical slot 1 (blue), stepped for each theme
-const chartConfig = {
-  value: { label: 'Sales', theme: { light: '#2a78d6', dark: '#3987e5' } }
-} satisfies ChartConfig;
-
 // ---------- small pieces ----------
-
-function Change({ value }: { value: number | null }) {
-  if (value === null) {
-    return (
-      <span className='text-muted-foreground text-xs'>No sales in previous period</span>
-    );
-  }
-  const up = value >= 0;
-  const Icon = up ? ArrowUpRight : ArrowDownRight;
-  return (
-    <span className='text-muted-foreground flex items-center gap-1 text-xs'>
-      <span
-        className={`flex items-center font-medium ${
-          up ? 'text-green-700 dark:text-green-400' : 'text-red-700 dark:text-red-400'
-        }`}
-      >
-        <Icon className='h-3.5 w-3.5' aria-hidden />
-        {up ? '+' : ''}
-        {value.toFixed(1)}%
-      </span>
-      vs previous period
-    </span>
-  );
-}
 
 type TTone = 'neutral' | 'warning' | 'critical';
 
@@ -208,77 +145,30 @@ function Kpi({
   value,
   sub,
   icon,
-  tone = 'neutral',
-  href,
-  children
+  tone = 'neutral'
 }: {
   title: string;
   value: string;
-  sub?: string;
+  sub: string;
   icon?: React.ReactNode;
   tone?: TTone;
-  href?: string;
-  children?: React.ReactNode;
 }) {
-  const card = (
-    <Card className={`h-full gap-2 py-4 ${TONES[tone]} ${href ? 'hover:bg-muted/40 transition-colors' : ''}`}>
+  return (
+    <Card className={`h-full gap-2 py-4 ${TONES[tone]}`}>
       <CardContent className='space-y-1 px-4'>
         <p className='text-muted-foreground flex items-center gap-1.5 text-sm'>
           {icon}
           {title}
         </p>
         <p className='text-2xl font-semibold tracking-tight tabular-nums'>{value}</p>
-        {sub && <p className='text-muted-foreground text-xs'>{sub}</p>}
-        {children}
+        <p className='text-muted-foreground text-xs'>{sub}</p>
       </CardContent>
     </Card>
   );
-  return href ? <Link href={href}>{card}</Link> : card;
 }
 
 function Empty({ text }: { text: string }) {
   return <p className='text-muted-foreground py-6 text-center text-sm'>{text}</p>;
-}
-
-// Single-series horizontal bars (shop / category), value labelled at the end
-function RankBars({ rows }: { rows: { name: string; amount: number }[] }) {
-  if (rows.length === 0) return <Empty text='No sales in this period' />;
-  const height = Math.max(120, rows.length * 36);
-  return (
-    <ChartContainer config={chartConfig} className='w-full' style={{ height }}>
-      <BarChart
-        data={rows}
-        layout='vertical'
-        margin={{ left: 4, right: 56 }}
-        barCategoryGap={6}
-      >
-        <XAxis type='number' hide />
-        <YAxis
-          type='category'
-          dataKey='name'
-          width={110}
-          tickLine={false}
-          axisLine={false}
-          tick={{ fontSize: 12 }}
-        />
-        <ChartTooltip
-          cursor={{ fillOpacity: 0.06 }}
-          content={
-            <ChartTooltipContent hideIndicator formatter={(value) => birr(Number(value))} />
-          }
-        />
-        <Bar dataKey='amount' fill='var(--color-value)' radius={4} maxBarSize={22}>
-          <LabelList
-            dataKey='amount'
-            position='right'
-            className='fill-muted-foreground'
-            fontSize={11}
-            formatter={(value: number) => compact(value)}
-          />
-        </Bar>
-      </BarChart>
-    </ChartContainer>
-  );
 }
 
 function SectionTable({
@@ -364,15 +254,15 @@ function StockLevel({ quantity, warning }: { quantity: number; warning: number }
 function DashboardSkeleton() {
   return (
     <div className='space-y-4'>
-      <div className='grid grid-cols-2 gap-4 lg:grid-cols-4'>
-        {Array.from({ length: 8 }).map((_, i) => (
+      <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
+        {Array.from({ length: 2 }).map((_, i) => (
           <Skeleton key={i} className='h-28 rounded-xl' />
         ))}
       </div>
-      <Skeleton className='h-80 rounded-xl' />
       <div className='grid gap-4 lg:grid-cols-2'>
-        <Skeleton className='h-64 rounded-xl' />
-        <Skeleton className='h-64 rounded-xl' />
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Skeleton key={i} className='h-64 rounded-xl' />
+        ))}
       </div>
     </div>
   );
@@ -385,7 +275,6 @@ export default function BusinessDashboard() {
   const [custom, setCustom] = useState(() => presetRange('30d'));
   const [branchId, setBranchId] = useState('all');
   const [branches, setBranches] = useState<IBranch[]>([]);
-  const [measure, setMeasure] = useState<TMeasure>('amount');
   const [result, setResult] = useState<TLoadResult | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -446,20 +335,9 @@ export default function BusinessDashboard() {
     }
   };
 
-  const measureInfo = MEASURES.find((m) => m.value === measure)!;
-  const trend = useMemo(
-    () =>
-      (data?.trend || []).map((point) => ({
-        label: periodLabel(point.period, data!.range.granularity),
-        value: point[measure],
-        amount: point.amount,
-        sales: point.sales,
-        items: point.items
-      })),
-    [data, measure]
-  );
-
   const k = data?.kpis;
+  const shopLow = data?.shopLowStock ?? [];
+  const shopLowCount = data?.shopLowStockCount ?? shopLow.length;
   const pendingTotal = data
     ? Object.values(data.pending).reduce((sum, n) => sum + n, 0)
     : 0;
@@ -527,9 +405,8 @@ export default function BusinessDashboard() {
       </div>
       {data && (
         <p className='text-muted-foreground -mt-2 text-xs'>
-          Sales from {longDate(data.range.from)} to {longDate(data.range.to)}, compared
-          with {longDate(data.range.previousFrom)} – {longDate(data.range.previousTo)}.
-          Stock figures are as of now.
+          Best-selling and not-selling products are for {longDate(data.range.from)} to{' '}
+          {longDate(data.range.to)}. Stock figures are as of now.
         </p>
       )}
 
@@ -548,40 +425,8 @@ export default function BusinessDashboard() {
 
       {data && k && (
         <div className={`space-y-4 transition-opacity ${loading ? 'opacity-60' : ''}`}>
-          {/* Sales numbers */}
-          <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4'>
-            <Kpi title='Sales amount' value={birr(k.salesAmount)}>
-              <Change value={data.previous.salesAmountChange} />
-            </Kpi>
-            <Kpi title='Number of sales' value={count(k.salesCount)}>
-              <Change value={data.previous.salesCountChange} />
-            </Kpi>
-            <Kpi title='Items sold' value={count(k.itemsSold)}>
-              <Change value={data.previous.itemsSoldChange} />
-            </Kpi>
-            <Kpi
-              title='Average sale'
-              value={birr(k.averageSale)}
-              sub='Sales amount ÷ number of sales'
-            />
-          </div>
-
           {/* Stock numbers (now) */}
-          <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4'>
-            <Kpi
-              title='In stock'
-              icon={<Boxes className='h-4 w-4' aria-hidden />}
-              value={`${count(k.productsInStock)} products`}
-              sub={`${count(k.unitsInStock)} units in stores and shops`}
-              href='/dashboard/Products'
-            />
-            <Kpi
-              title='Expiring in 60 days'
-              icon={<CalendarClock className='h-4 w-4' aria-hidden />}
-              value={count(k.expiringCount)}
-              sub={k.expiredCount > 0 ? `${count(k.expiredCount)} batch(es) already expired` : 'batches still in stock'}
-              tone={k.expiredCount > 0 ? 'critical' : k.expiringCount > 0 ? 'warning' : 'neutral'}
-            />
+          <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
             <Kpi
               title='Low stock'
               icon={<AlertTriangle className='h-4 w-4' aria-hidden />}
@@ -597,90 +442,6 @@ export default function BusinessDashboard() {
               tone={k.outOfStockCount > 0 ? 'critical' : 'neutral'}
             />
           </div>
-
-          {/* Sales chart */}
-          <Card>
-            <CardHeader className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
-              <div className='space-y-1.5'>
-                <CardTitle>Sales</CardTitle>
-                <CardDescription>
-                  {measureInfo.label} by {data.range.granularity === 'month' ? 'month' : 'day'}
-                </CardDescription>
-              </div>
-              <div className='bg-muted inline-flex rounded-md p-1' role='tablist'>
-                {MEASURES.map((m) => (
-                  <button
-                    key={m.value}
-                    type='button'
-                    role='tab'
-                    aria-selected={measure === m.value}
-                    onClick={() => setMeasure(m.value)}
-                    className={`rounded px-3 py-1 text-sm transition-colors ${
-                      measure === m.value
-                        ? 'bg-background font-medium shadow-sm'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </CardHeader>
-            <CardContent>
-              {k.salesCount === 0 ? (
-                <Empty text='No approved sales in this period' />
-              ) : (
-                <ChartContainer config={chartConfig} className='h-72 w-full'>
-                  <BarChart data={trend} margin={{ left: 4, right: 12, top: 8 }}>
-                    <CartesianGrid vertical={false} strokeOpacity={0.4} />
-                    <XAxis
-                      dataKey='label'
-                      tickLine={false}
-                      axisLine={false}
-                      minTickGap={16}
-                      tick={{ fontSize: 12 }}
-                    />
-                    <YAxis
-                      tickLine={false}
-                      axisLine={false}
-                      width={48}
-                      allowDecimals={false}
-                      tick={{ fontSize: 12 }}
-                      tickFormatter={(v) => compact(Number(v))}
-                    />
-                    <ChartTooltip
-                      cursor={{ fillOpacity: 0.06 }}
-                      content={
-                        <ChartTooltipContent
-                          hideIndicator
-                          formatter={(_, __, item) => {
-                            const p = item.payload as (typeof trend)[number];
-                            return (
-                              <div className='grid w-full gap-0.5'>
-                                <div className='flex justify-between gap-4'>
-                                  <span className='text-muted-foreground'>Sales amount</span>
-                                  <span className='font-medium tabular-nums'>{birr(p.amount)}</span>
-                                </div>
-                                <div className='flex justify-between gap-4'>
-                                  <span className='text-muted-foreground'>Number of sales</span>
-                                  <span className='font-medium tabular-nums'>{count(p.sales)}</span>
-                                </div>
-                                <div className='flex justify-between gap-4'>
-                                  <span className='text-muted-foreground'>Items sold</span>
-                                  <span className='font-medium tabular-nums'>{count(p.items)}</span>
-                                </div>
-                              </div>
-                            );
-                          }}
-                        />
-                      }
-                    />
-                    <Bar dataKey='value' fill='var(--color-value)' radius={[4, 4, 0, 0]} maxBarSize={36} />
-                  </BarChart>
-                </ChartContainer>
-              )}
-            </CardContent>
-          </Card>
 
           {/* Stock alerts */}
           <div className='grid gap-4 lg:grid-cols-2'>
@@ -747,27 +508,59 @@ export default function BusinessDashboard() {
             </Card>
           </div>
 
-          {/* Where sales come from */}
-          <div className='grid gap-4 lg:grid-cols-2'>
-            <Card>
-              <CardHeader>
-                <CardTitle className='text-base'>Sales by shop</CardTitle>
-                <CardDescription>Line totals before discount</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <RankBars rows={data.byShop} />
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader>
-                <CardTitle className='text-base'>Sales by category</CardTitle>
-                <CardDescription>Line totals before discount</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <RankBars rows={data.byCategory} />
-              </CardContent>
-            </Card>
-          </div>
+          {/* Low in one shop: move stock there from a store */}
+          <Card>
+            <CardHeader className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
+              <div className='space-y-1.5'>
+                <CardTitle className='flex items-center gap-2 text-base'>
+                  <Store className='h-4 w-4 text-amber-600' aria-hidden />
+                  Low stock in shops
+                </CardTitle>
+                <CardDescription>
+                  Counts only what is in the shop, not the stores. Transfer from a store
+                  so the shop can keep selling.
+                  {shopLowCount > shopLow.length &&
+                    ` Showing the ${shopLow.length} emptiest of ${count(shopLowCount)}.`}
+                </CardDescription>
+              </div>
+              <Button asChild variant='outline' size='sm'>
+                <Link href='/dashboard/Transfer'>Go to transfers</Link>
+              </Button>
+            </CardHeader>
+            <CardContent className='max-h-96 overflow-auto'>
+              <SectionTable
+                headers={[
+                  { label: 'Shop' },
+                  { label: 'Product' },
+                  { label: 'Warn at', right: true },
+                  { label: 'In this shop', right: true },
+                  { label: 'In stores', right: true },
+                  { label: 'What to do' }
+                ]}
+                rows={shopLow.map((p) => [
+                  p.shop,
+                  <div key='n'>
+                    <div className='truncate font-medium'>{p.name}</div>
+                    {p.code && <div className='text-muted-foreground text-xs'>{p.code}</div>}
+                  </div>,
+                  count(p.warningQuantity),
+                  <StockLevel key='q' quantity={p.quantity} warning={p.warningQuantity} />,
+                  count(p.stores.reduce((sum, s) => sum + s.quantity, 0)),
+                  p.stores.length > 0 ? (
+                    <span key='a' title={p.stores.map((s) => `${s.name}: ${count(s.quantity)}`).join(', ')}>
+                      Transfer from {p.stores[0].name} ({count(p.stores[0].quantity)})
+                      {p.stores.length > 1 && ` or ${p.stores.length - 1} more`}
+                    </span>
+                  ) : (
+                    <span key='a' className='text-red-700 dark:text-red-400'>
+                      None in stores, buy more
+                    </span>
+                  )
+                ])}
+                empty='No shop is low on stock'
+              />
+            </CardContent>
+          </Card>
 
           <div className='grid gap-4 lg:grid-cols-2'>
             <Card>
@@ -818,87 +611,52 @@ export default function BusinessDashboard() {
             </Card>
           </div>
 
-          <div className='grid gap-4 lg:grid-cols-3'>
-            <Card>
-              <CardHeader>
-                <CardTitle className='text-base'>Top customers</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <SectionTable
-                  headers={[
-                    { label: 'Customer' },
-                    { label: 'Orders', right: true },
-                    { label: 'Amount', right: true }
-                  ]}
-                  rows={data.topCustomers.map((c) => [c.name, count(c.orders), birr(c.amount)])}
-                  empty='No customer sales in this period'
-                />
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader>
-                <CardTitle className='text-base'>Sales by salesperson</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <SectionTable
-                  headers={[
-                    { label: 'Salesperson' },
-                    { label: 'Orders', right: true },
-                    { label: 'Amount', right: true }
-                  ]}
-                  rows={data.salespeople.map((s) => [s.name, count(s.orders), birr(s.amount)])}
-                  empty='No sales in this period'
-                />
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader>
-                <CardTitle className='flex items-center gap-2 text-base'>
-                  <ClipboardCheck className='h-4 w-4' aria-hidden />
-                  Waiting for approval
-                </CardTitle>
-                <CardDescription>{count(pendingTotal)} item(s) need someone to act</CardDescription>
-              </CardHeader>
-              <CardContent className='space-y-1'>
-                {[
-                  { label: 'Sales to approve', n: data.pending.sales, href: '/dashboard/Selllist' },
-                  { label: 'Purchases to receive', n: data.pending.purchases, href: '/dashboard/purchase' },
-                  { label: 'Transfers pending', n: data.pending.transfers, href: '/dashboard/Transfer' },
-                  {
-                    label: 'Stock corrections',
-                    n: data.pending.stockCorrections,
-                    href: '/dashboard/StockCorrection'
-                  },
-                  {
-                    label: 'Sale returns / corrections',
-                    n: data.pending.saleCorrections,
-                    href: '/dashboard/Selllist'
-                  }
-                ].map((row) => (
-                  <Link
-                    key={row.label}
-                    href={row.href}
-                    className='hover:bg-muted flex items-center justify-between rounded-md px-2 py-1.5 text-sm'
+          <Card>
+            <CardHeader>
+              <CardTitle className='flex items-center gap-2 text-base'>
+                <ClipboardCheck className='h-4 w-4' aria-hidden />
+                Waiting for approval
+              </CardTitle>
+              <CardDescription>{count(pendingTotal)} item(s) need someone to act</CardDescription>
+            </CardHeader>
+            <CardContent className='grid gap-x-6 gap-y-1 sm:grid-cols-2'>
+              {[
+                { label: 'Sales to approve', n: data.pending.sales, href: '/dashboard/Selllist' },
+                { label: 'Purchases to receive', n: data.pending.purchases, href: '/dashboard/purchase' },
+                { label: 'Transfers pending', n: data.pending.transfers, href: '/dashboard/Transfer' },
+                {
+                  label: 'Stock corrections',
+                  n: data.pending.stockCorrections,
+                  href: '/dashboard/StockCorrection'
+                },
+                {
+                  label: 'Sale returns / corrections',
+                  n: data.pending.saleCorrections,
+                  href: '/dashboard/Selllist'
+                }
+              ].map((row) => (
+                <Link
+                  key={row.label}
+                  href={row.href}
+                  className='hover:bg-muted flex items-center justify-between rounded-md px-2 py-1.5 text-sm'
+                >
+                  <span>{row.label}</span>
+                  <span
+                    className={`min-w-8 rounded-full px-2 py-0.5 text-center text-xs font-semibold tabular-nums ${
+                      row.n > 0
+                        ? 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-100'
+                        : 'bg-muted text-muted-foreground'
+                    }`}
                   >
-                    <span>{row.label}</span>
-                    <span
-                      className={`min-w-8 rounded-full px-2 py-0.5 text-center text-xs font-semibold tabular-nums ${
-                        row.n > 0
-                          ? 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-100'
-                          : 'bg-muted text-muted-foreground'
-                      }`}
-                    >
-                      {row.n}
-                    </span>
-                  </Link>
-                ))}
-              </CardContent>
-            </Card>
-          </div>
+                    {row.n}
+                  </span>
+                </Link>
+              ))}
+            </CardContent>
+          </Card>
 
           <p className='text-muted-foreground text-xs'>
-            Counts approved, partly delivered and delivered sales. Sales amount is after
-            discounts and approved returns.
+            Best-selling products count approved, partly delivered and delivered sales.
           </p>
         </div>
       )}

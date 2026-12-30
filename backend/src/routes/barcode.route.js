@@ -8,6 +8,7 @@ const {
   lookupBarcode,
   setBarcode,
   listLabelItems,
+  listPackBatches,
 } = require('../services/barcode.service');
 const { scanToCart } = require('../services/Cart.service');
 
@@ -26,17 +27,29 @@ router.get(
   }),
 );
 
-// Products and variants with their barcodes, for printing labels
+// Batches with their barcodes, for printing labels (all in stock, or the
+// batches of one purchase)
 router.get(
   '/api/barcodes/labels',
   auth,
   catchAsync(async (req, res) => {
     const result = await listLabelItems({
       search: req.query.search,
+      purchaseId: req.query.purchaseId,
       page: req.query.page,
       limit: req.query.limit,
     });
     res.send({ success: true, ...result });
+  }),
+);
+
+// Packing a sale: the batches each pending line can be filled from
+router.get(
+  '/api/barcodes/pack/:sellId',
+  auth,
+  catchAsync(async (req, res) => {
+    const batches = await listPackBatches(req.params.sellId);
+    res.send({ success: true, batches });
   }),
 );
 

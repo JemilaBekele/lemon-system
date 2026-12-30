@@ -11,7 +11,7 @@ import {
   FormMessage
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import * as z from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/select';
 import { IProduct, IProductBatch } from '@/models/Product';
 import { getProducts } from '@/service/Product';
+import { useBatchSubProducts } from '@/hooks/use-batch-subproducts';
 import {
   createProductBatch,
   updateProductBatch
@@ -34,7 +35,8 @@ import {
 const formSchema = z.object({
   batchNumber: z.string().min(1, 'Batch number is required'),
   expiryDate: z.string().optional(),
-  productId: z.string().min(1, 'Product is required')
+  productId: z.string().min(1, 'Product is required'),
+  subProductId: z.string().optional()
 });
 
 export default function ProductBatchForm({
@@ -47,6 +49,7 @@ export default function ProductBatchForm({
   const router = useRouter();
   const [products, setProducts] = useState<IProduct[]>([]);
   const [loading, setLoading] = useState(false);
+  const isNew = !initialData?.id;
 
   // Fetch products and shops on component mount
   useEffect(() => {
@@ -67,7 +70,8 @@ export default function ProductBatchForm({
       expiryDate: initialData?.expiryDate
         ? new Date(initialData.expiryDate).toISOString().split('T')[0]
         : '',
-      productId: initialData?.productId || ''
+      productId: initialData?.productId || '',
+      subProductId: initialData?.subProductId || ''
     }),
     [initialData]
   );
@@ -77,13 +81,31 @@ export default function ProductBatchForm({
     defaultValues
   });
 
+  const productId = useWatch({ control: form.control, name: 'productId' });
+
+  const { subProducts, loadingSubProducts } = useBatchSubProducts(
+    productId,
+    initialData?.subProductId || undefined
+  );
+
   const onSubmit = async (data: z.infer<typeof formSchema>) => {
+    if (loadingSubProducts) return;
+    if (subProducts.length > 0 && !data.subProductId) {
+      form.setError(
+        'subProductId',
+        { message: 'Subproduct is required for this product' },
+        { shouldFocus: true }
+      );
+      return;
+    }
+
     setLoading(true);
     try {
       // Format the data for API
       const formattedData = {
         ...data,
-        expiryDate: data.expiryDate || undefined
+        expiryDate: data.expiryDate || undefined,
+        subProductId: data.subProductId || undefined
       };
 
       if (initialData?.id) {
@@ -98,7 +120,11 @@ export default function ProductBatchForm({
       router.push('/dashboard/ProductBatch');
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (error: any) {
-      toast.error(error?.message || 'Error saving product batch');
+      toast.error(
+        error?.response?.data?.message ||
+          error?.message ||
+          'Error saving product batch'
+      );
     } finally {
       setLoading(false);
     }
@@ -153,7 +179,13 @@ export default function ProductBatchForm({
                     <FormItem>
                       <FormLabel>Product *</FormLabel>
                       <Select
-                        onValueChange={field.onChange}
+                        // The API never moves a batch to another product
+                        disabled={!isNew}
+                        onValueChange={(value) => {
+                          field.onChange(value);
+                          form.setValue('subProductId', '');
+                          form.clearErrors('subProductId');
+                        }}
                         defaultValue={field.value}
                       >
                         <FormControl>
@@ -173,6 +205,49 @@ export default function ProductBatchForm({
                     </FormItem>
                   )}
                 />
+
+                {loadingSubProducts && (
+                  <p className='text-muted-foreground text-sm'>
+                    Checking subproducts...
+                  </p>
+                )}
+
+                {subProducts.length > 0 && (
+                  <FormField
+                    name='subProductId'
+                    control={form.control}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Subproduct *</FormLabel>
+                        <Select
+                          key={productId}
+                          onValueChange={(value) => {
+                            field.onChange(value);
+                            form.clearErrors('subProductId');
+                          }}
+                          value={field.value}
+                        >
+                          <FormControl>
+                            <SelectTrigger ref={field.ref}>
+                              <SelectValue placeholder='Select a subproduct' />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            {subProducts.map((subProduct) => (
+                              <SelectItem
+                                key={subProduct.id}
+                                value={subProduct.id}
+                              >
+                                {subProduct.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                )}
               </div>
             </div>
 
@@ -180,7 +255,7 @@ export default function ProductBatchForm({
 
             <Button
               type='submit'
-              disabled={loading}
+              disabled={loading || loadingSubProducts}
               className='w-full md:w-auto'
             >
               {loading

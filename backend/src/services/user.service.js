@@ -25,6 +25,25 @@ const generateUserCode = async (prefix = 'U') => {
   return `${prefix}-${nextNumber.toString().padStart(4, '0')}`;
 };
 
+// How many months of their own sales a user may see (default 4, set in the
+// schema). Returns undefined when it was not sent, so nothing changes.
+const MAX_SALES_HISTORY_MONTHS = 120;
+const parseSalesHistoryMonths = (value) => {
+  if (value === undefined || value === null || value === '') return undefined;
+  const months = Number(value);
+  if (
+    !Number.isInteger(months) ||
+    months < 1 ||
+    months > MAX_SALES_HISTORY_MONTHS
+  ) {
+    throw new ApiError(
+      httpStatus.BAD_REQUEST,
+      `Sales history must be a whole number of months from 1 to ${MAX_SALES_HISTORY_MONTHS}`,
+    );
+  }
+  return months;
+};
+
 const createUser = async (userData) => {
   const {
     email,
@@ -36,6 +55,7 @@ const createUser = async (userData) => {
     shopIds = [], // ✅ accept shop ids
     storeIds = [], // ✅ accept store ids
     status = Status.Active,
+    salesHistoryMonths,
     ...rest
   } = userData;
 
@@ -59,6 +79,7 @@ const createUser = async (userData) => {
     status,
     userCode,
     ...rest,
+    salesHistoryMonths: parseSalesHistoryMonths(salesHistoryMonths),
     role: { connect: { id: roleId } },
   };
 
@@ -206,10 +227,12 @@ const updateUserById = async (userId, updateBody) => {
     }
   }
 
-  const { roleId, branchId, shopIds, storeIds, ...rest } = updateBody;
+  const { roleId, branchId, shopIds, storeIds, salesHistoryMonths, ...rest } =
+    updateBody;
 
   const updateData = {
     ...rest,
+    salesHistoryMonths: parseSalesHistoryMonths(salesHistoryMonths),
     ...(updateBody.password && {
       password: await bcrypt.hash(updateBody.password, 8),
     }),

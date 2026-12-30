@@ -45,6 +45,8 @@ export const EmployeeViewModal: React.FC<EmployeeViewModalProps> = ({
           <p>{data.role?.name || 'N/A'}</p>
           <p className='font-medium'>Branch:</p>
           <p>{data.branch?.name || 'N/A'}</p>
+          <p className='font-medium'>Sales history:</p>
+          <p>Last {data.salesHistoryMonths ?? 4} month(s)</p>
         </div>
 
         {/* Shops Section */}

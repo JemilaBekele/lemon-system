@@ -1,10 +1,21 @@
 const httpStatus = require('http-status');
 const ApiError = require('../utils/ApiError');
 const prisma = require('./prisma');
+const {
+  PRICE_CORRECTIONS,
+  applyCorrections,
+} = require('../utils/purchaseTotals');
 
-// Barcodes for the packing check. Something that is sold gets one: each
-// sub-product (variant), and each product without variants. A product with
-// variants is only a group, so it has none.
+// Every batch has its own barcode. It is printed on the labels, and packing
+// only accepts it, so a scan proves both the item and the batch (expiry):
+//
+//   29 | 10 random digits | check digit
+//
+// Products and variants also have one (shop sales can look an item up with
+// it), but it is refused when packing because it does not name the batch.
+// Something that is sold gets one: each sub-product (variant), and each
+// product without variants. A product with variants is only a group, so it
+// has none.
 //
 // Generated codes are EAN-13 in the "in-store" range (they start with 2), so
 // any scanner reads them and they never clash with a manufacturer's barcode:
@@ -71,11 +82,50 @@ const structuredBarcode = (productCode, subProductCode) => {
 const normalizeBarcode = (code) => String(code ?? '').trim();
 
 const barcodeInUse = async (code, db = prisma) => {
-  const [product, subProduct] = await Promise.all([
+  const [product, subProduct, batch] = await Promise.all([
     db.product.findFirst({ where: { barcode: code }, select: { id: true } }),
     db.subProduct.findFirst({ where: { barcode: code }, select: { id: true } }),
+    db.productBatch.findFirst({
+      where: { barcode: code },
+      select: { id: true },
+    }),
   ]);
-  return Boolean(product || subProduct);
+  return Boolean(product || subProduct || batch);
+};
+
+/** A free barcode for a batch. */
+const newBatchBarcode = async (db = prisma) => {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const code = ean13(`29${randomDigits(10)}`);
+    // eslint-disable-next-line no-await-in-loop
+    if (!(await barcodeInUse(code, db))) return code;
+  }
+  throw new ApiError(
+    httpStatus.INTERNAL_SERVER_ERROR,
+    'Could not generate a free barcode, try again',
+  );
+};
+
+/** Give a barcode to every batch without one (made before batches had them). */
+const assignMissingBatchBarcodes = async () => {
+  const batches = await prisma.productBatch.findMany({
+    where: { barcode: null },
+    select: { id: true },
+  });
+  let assigned = 0;
+  // eslint-disable-next-line no-restricted-syntax
+  for (const { id } of batches) {
+    // eslint-disable-next-line no-await-in-loop
+    const barcode = await newBatchBarcode();
+    // Only if still empty: another request may have just filled it
+    // eslint-disable-next-line no-await-in-loop
+    const res = await prisma.productBatch.updateMany({
+      where: { id, barcode: null },
+      data: { barcode },
+    });
+    assigned += res.count;
+  }
+  return assigned;
 };
 
 /**
@@ -178,10 +228,41 @@ const productSelect = {
   isActive: true,
 };
 
-/** What a scanned code is: a variant, a product, or nothing. */
+/**
+ * What a scanned code is: a batch (with its product and variant), a variant,
+ * a product, or nothing.
+ */
 const lookupBarcode = async (rawCode) => {
   const code = normalizeBarcode(rawCode);
   if (!code) return null;
+  const batch = await prisma.productBatch.findFirst({
+    where: { barcode: code },
+    select: {
+      id: true,
+      batchNumber: true,
+      expiryDate: true,
+      barcode: true,
+      product: { select: productSelect },
+      subProduct: {
+        select: {
+          id: true,
+          name: true,
+          subProductCode: true,
+          imageUrl: true,
+          barcode: true,
+        },
+      },
+    },
+  });
+  if (batch) {
+    const { product: batchProduct, subProduct: batchVariant, ...rest } = batch;
+    return {
+      kind: 'batch',
+      product: batchProduct,
+      subProduct: batchVariant,
+      batch: rest,
+    };
+  }
   const subProduct = await prisma.subProduct.findFirst({
     where: { barcode: code },
     select: {
@@ -293,95 +374,116 @@ const setBarcode = async (kind, id, rawCode) => {
   }
 };
 
+const sumQuantity = (rows) => rows.reduce((sum, row) => sum + row.quantity, 0);
+
 /**
- * Items to print labels for: each variant, and each product without
- * variants. Optional search by name, code or barcode.
+ * Batches to print labels for. `quantity` is the suggested number of labels:
+ * what is in stock now, or with a purchaseId what that purchase brought in.
+ * Optional search by name, code, batch number or barcode.
  */
-const listLabelItems = async ({ search, page = 1, limit = 50 } = {}) => {
-  await assignMissingBarcodes();
+const listLabelItems = async ({
+  search,
+  purchaseId,
+  page = 1,
+  limit = 50,
+} = {}) => {
+  await assignMissingBatchBarcodes();
   const term = normalizeBarcode(search);
   const take = Math.min(Math.max(Number(limit) || 50, 1), 200);
-  const skip = (Math.max(Number(page) || 1, 1) - 1) * take;
-  const where = {
-    isActive: true,
-    ...(term && {
-      OR: [
-        { name: { contains: term } },
-        { productCode: { contains: term } },
-        { barcode: { contains: term } },
-        {
-          subProducts: {
-            some: {
-              OR: [
-                { name: { contains: term } },
-                { subProductCode: { contains: term } },
-                { barcode: { contains: term } },
-              ],
-            },
-          },
+  const pageNo = Math.max(Number(page) || 1, 1);
+
+  let purchased = null;
+  let invoiceNo = null;
+  if (purchaseId) {
+    const purchase = await prisma.purchase.findUnique({
+      where: { id: purchaseId },
+      select: {
+        invoiceNo: true,
+        items: true,
+        StockCorrection: PRICE_CORRECTIONS,
+      },
+    });
+    if (!purchase) {
+      throw new ApiError(httpStatus.NOT_FOUND, 'Purchase not found');
+    }
+    invoiceNo = purchase.invoiceNo;
+    purchased = new Map();
+    applyCorrections(purchase.items, purchase.StockCorrection).forEach(
+      (line) => {
+        if (line.correctedQuantity > 0) {
+          purchased.set(line.batchId, line.correctedQuantity);
+        }
+      },
+    );
+  }
+
+  const filters = [
+    purchased
+      ? { id: { in: [...purchased.keys()] } }
+      : {
+          OR: [
+            { StoreStock: { some: { quantity: { gt: 0 } } } },
+            { ShopStock: { some: { quantity: { gt: 0 } } } },
+          ],
         },
+  ];
+  if (term) {
+    filters.push({
+      OR: [
+        { batchNumber: { contains: term } },
+        { barcode: { contains: term } },
+        { product: { is: { name: { contains: term } } } },
+        { product: { is: { productCode: { contains: term } } } },
+        { subProduct: { is: { name: { contains: term } } } },
+        { subProduct: { is: { subProductCode: { contains: term } } } },
       ],
-    }),
-  };
-  const [total, products] = await Promise.all([
-    prisma.product.count({ where }),
-    prisma.product.findMany({
+    });
+  }
+  const where = { AND: filters };
+
+  const [total, batches] = await Promise.all([
+    prisma.productBatch.count({ where }),
+    prisma.productBatch.findMany({
       where,
-      orderBy: { name: 'asc' },
-      skip,
+      orderBy: [
+        { product: { name: 'asc' } },
+        { expiryDate: 'asc' },
+        { id: 'asc' },
+      ],
+      skip: (pageNo - 1) * take,
       take,
       select: {
-        ...productSelect,
-        unitOfMeasure: { select: { name: true, symbol: true } },
-        subProducts: {
-          where: { isActive: true },
-          orderBy: { name: 'asc' },
-          select: {
-            id: true,
-            name: true,
-            subProductCode: true,
-            imageUrl: true,
-            barcode: true,
-          },
-        },
+        id: true,
+        batchNumber: true,
+        expiryDate: true,
+        barcode: true,
+        product: { select: { name: true, productCode: true } },
+        subProduct: { select: { name: true, subProductCode: true } },
+        StoreStock: { select: { quantity: true } },
+        ShopStock: { select: { quantity: true } },
       },
     }),
   ]);
-  const items = products.flatMap((p) => {
-    const unit = p.unitOfMeasure?.symbol || p.unitOfMeasure?.name || null;
-    if (p.subProducts.length === 0) {
-      return [
-        {
-          kind: 'product',
-          id: p.id,
-          productId: p.id,
-          name: p.name,
-          variantName: null,
-          code: p.productCode,
-          barcode: p.barcode,
-          imageUrl: p.imageUrl,
-          unit,
-        },
-      ];
-    }
-    return p.subProducts.map((sp) => ({
-      kind: 'subProduct',
-      id: sp.id,
-      productId: p.id,
-      name: p.name,
-      variantName: sp.name,
-      code: sp.subProductCode,
-      barcode: sp.barcode,
-      imageUrl: sp.imageUrl || p.imageUrl,
-      unit,
-    }));
-  });
-  return { items, total, page: Math.max(Number(page) || 1, 1), limit: take };
-};
 
-/** The barcode a sale line must be scanned with (its variant's, else its product's). */
-const expectedBarcodeForItem = (item) =>
-  item.subProductId ? item.subProduct?.barcode : item.product?.barcode;
+  return {
+    items: batches.map((batch) => ({
+      id: batch.id,
+      name: batch.product.name,
+      variantName: batch.subProduct?.name || null,
+      code: batch.subProduct?.subProductCode || batch.product.productCode,
+      batchNumber: batch.batchNumber,
+      expiryDate: batch.expiryDate,
+      barcode: batch.barcode,
+      quantity: purchased
+        ? purchased.get(batch.id)
+        : sumQuantity(batch.StoreStock) + sumQuantity(batch.ShopStock),
+    })),
+    total,
+    page: pageNo,
+    limit: take,
+    invoiceNo,
+  };
+};
 
 const itemLabel = (item) =>
   item.subProduct?.name
@@ -389,40 +491,119 @@ const itemLabel = (item) =>
     : item.product?.name || 'Item';
 
 /**
- * Online orders are packed by scanning: every unit delivered must have been
- * scanned with that line's barcode. Throws a 400 naming the first problem.
- * `sellItems` must include product and subProduct.
+ * For packing a sale: the batches each pending line can be filled from (its
+ * product and variant, in stock in its shop), soonest expiry first.
  */
-const verifyDeliveryScans = (deliveryItems, sellItems) => {
+const listPackBatches = async (sellId) => {
+  const lines = await prisma.sellItem.findMany({
+    where: { sellId, itemSaleStatus: 'PENDING' },
+    select: { id: true, productId: true, subProductId: true, shopId: true },
+  });
+  const stock = await prisma.shopStock.findMany({
+    where: {
+      status: 'Available',
+      quantity: { gt: 0 },
+      shopId: { in: [...new Set(lines.map((line) => line.shopId))] },
+      batch: {
+        productId: { in: [...new Set(lines.map((line) => line.productId))] },
+      },
+    },
+    select: {
+      shopId: true,
+      quantity: true,
+      batch: {
+        select: {
+          id: true,
+          batchNumber: true,
+          expiryDate: true,
+          barcode: true,
+          productId: true,
+          subProductId: true,
+        },
+      },
+    },
+  });
+  // No expiry date sorts last
+  const time = (row) =>
+    row.batch.expiryDate ? new Date(row.batch.expiryDate).getTime() : Infinity;
+  stock.sort((a, b) => (time(a) === time(b) ? 0 : time(a) - time(b)));
+
+  return Object.fromEntries(
+    lines.map((line) => [
+      line.id,
+      stock
+        .filter(
+          (row) =>
+            row.shopId === line.shopId &&
+            row.batch.productId === line.productId &&
+            (!line.subProductId ||
+              row.batch.subProductId === line.subProductId),
+        )
+        .map((row) => ({
+          batchId: row.batch.id,
+          batchNumber: row.batch.batchNumber,
+          barcode: row.batch.barcode,
+          expiryDate: row.batch.expiryDate,
+          available: row.quantity,
+        })),
+    ]),
+  );
+};
+
+/**
+ * Every sale is packed by scanning batch labels: each unit delivered must
+ * have been scanned with the barcode of the batch it is taken from. Throws a
+ * 400 naming the first problem. `sellItems` must include product and
+ * subProduct.
+ */
+const verifyDeliveryScans = async (deliveryItems, sellItems) => {
+  const batchIds = deliveryItems.flatMap((item) =>
+    (item.batches || []).map((batch) => batch.batchId).filter(Boolean),
+  );
+  const batches = await prisma.productBatch.findMany({
+    where: { id: { in: [...new Set(batchIds)] } },
+    select: { id: true, batchNumber: true, barcode: true },
+  });
+  const batchById = new Map(batches.map((batch) => [batch.id, batch]));
+
   deliveryItems.forEach((deliveryItem) => {
     const item = sellItems.find((s) => s.id === deliveryItem.itemId);
     if (!item) return; // the delivery code reports unknown items itself
     const label = itemLabel(item);
-    const expected = expectedBarcodeForItem(item);
-    if (!expected) {
+
+    const scans = new Map();
+    (Array.isArray(deliveryItem.scannedCodes)
+      ? deliveryItem.scannedCodes
+      : []
+    ).forEach((raw) => {
+      const code = normalizeBarcode(raw);
+      scans.set(code, (scans.get(code) || 0) + 1);
+    });
+
+    (deliveryItem.batches || []).forEach(({ batchId, quantity }) => {
+      const batch = batchById.get(batchId);
+      if (!batch) return; // reported by the delivery code
+      if (!batch.barcode) {
+        throw new ApiError(
+          httpStatus.BAD_REQUEST,
+          `Batch ${batch.batchNumber} of ${label} has no barcode yet. Print its label before packing.`,
+        );
+      }
+      const scanned = scans.get(batch.barcode) || 0;
+      scans.delete(batch.barcode);
+      if (scanned !== Number(quantity)) {
+        throw new ApiError(
+          httpStatus.BAD_REQUEST,
+          `Scan check: ${label}, batch ${batch.batchNumber} needs ${quantity} scanned, ${scanned} scanned. Scan the batch label of every unit (update the app if it still asks you to choose the batch).`,
+        );
+      }
+    });
+
+    if (scans.size > 0) {
+      const [code] = scans.keys();
       throw new ApiError(
         httpStatus.BAD_REQUEST,
-        `${label} has no barcode yet. Print its label before packing.`,
-      );
-    }
-    const quantity = (deliveryItem.batches || []).reduce(
-      (sum, b) => sum + (Number(b.quantity) || 0),
-      0,
-    );
-    const scans = Array.isArray(deliveryItem.scannedCodes)
-      ? deliveryItem.scannedCodes.map(normalizeBarcode)
-      : [];
-    const wrong = scans.find((code) => code !== expected);
-    if (wrong !== undefined) {
-      throw new ApiError(
-        httpStatus.BAD_REQUEST,
-        `Wrong item scanned for ${label} (barcode ${wrong}). Take it out and scan the right item.`,
-      );
-    }
-    if (scans.length !== quantity) {
-      throw new ApiError(
-        httpStatus.BAD_REQUEST,
-        `Scan check: ${label} needs ${quantity} scanned, ${scans.length} scanned. Scan every unit before delivery.`,
+        `Wrong label scanned for ${label} (barcode ${code}). Scan the batch label of the right item.`,
       );
     }
   });
@@ -432,6 +613,8 @@ module.exports = {
   ean13CheckDigit,
   isValidEan13,
   randomBarcode,
+  newBatchBarcode,
+  assignMissingBatchBarcodes,
   structuredBarcode,
   normalizeBarcode,
   newBarcodeFor,
@@ -439,6 +622,6 @@ module.exports = {
   lookupBarcode,
   setBarcode,
   listLabelItems,
-  expectedBarcodeForItem,
+  listPackBatches,
   verifyDeliveryScans,
 };

@@ -131,12 +131,24 @@ export default function StockCorrectionForm({
         batchId: item.batchId?.toString() || '',
         unitOfMeasureId: item.unitOfMeasureId.toString(),
         quantity: Number(item.quantity)
-      })) || [{ productId: '', subProductId: '', batchId: '', unitOfMeasureId: '', quantity: 1 }]
+      })) || [{ productId: '', subProductId: '', batchId: '', unitOfMeasureId: '', quantity: '' }]
     }
   });
 
   const locationType = form.watch('storeId') ? 'store' : 'shop';
   const locationId = form.watch('storeId') || form.watch('shopId');
+
+  // Always edit a fresh copy of the current rows: every other row keeps
+  // exactly what the user entered, in the same order
+  const updateItem = (index: number, changes: Partial<FormItemType>) => {
+    form.setValue(
+      'items',
+      form
+        .getValues('items')
+        .map((item, i) => (i === index ? { ...item, ...changes } : item)),
+      { shouldDirty: true }
+    );
+  };
 
   // Validation function
   const validateForm = (data: FormDataType) => {
@@ -166,12 +178,15 @@ export default function StockCorrectionForm({
           errors.items = errors.items || {};
           errors.items[index] = errors.items[index] || {};
           errors.items[index].quantity = 'Quantity is required';
-        } else if (typeof item.quantity === 'string') {
-          const num = parseFloat(item.quantity);
-          if (isNaN(num)) {
+        } else {
+          const num = Number(item.quantity);
+          if (!Number.isInteger(num) || num === 0) {
             errors.items = errors.items || {};
             errors.items[index] = errors.items[index] || {};
-            errors.items[index].quantity = 'Quantity must be a valid number';
+            errors.items[index].quantity =
+              num === 0
+                ? 'Quantity cannot be zero'
+                : 'Quantity must be a whole number';
           }
         }
       });
@@ -429,6 +444,8 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
       return;
     }
 
+    form.clearErrors();
+
     // Validate form
     const errors = validateForm(data);
     
@@ -452,6 +469,8 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
           });
         }
       });
+      // On a long correction the highlighted row may be off screen
+      toast.error('Some fields need fixing. Check the highlighted rows.');
       return;
     }
 
@@ -462,7 +481,7 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
         ...data,
         items: data.items.map((item) => ({
           ...item,
-          quantity: typeof item.quantity === 'string' ? parseFloat(item.quantity) : item.quantity,
+          quantity: Number(item.quantity),
           subProductId: item.subProductId || undefined // Convert empty string to undefined
         }))
       };
@@ -523,17 +542,17 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
                     <ShadcnSelect
                       value={field.value}
                       onValueChange={(value) => {
+                        // Only a real change of location clears the rows
+                        if (!value || value === field.value) return;
                         field.onChange(value);
-                        if (value) {
-                          form.setValue('shopId', '');
-                        }
+                        form.setValue('shopId', '');
                         form.setValue('items', [
                           {
                             productId: '',
                             subProductId: '',
                             batchId: '',
                             unitOfMeasureId: '',
-                            quantity: 1
+                            quantity: ''
                           }
                         ]);
                         setStoreStockItems([]);
@@ -575,17 +594,17 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
                     <ShadcnSelect
                       value={field.value}
                       onValueChange={(value) => {
+                        // Only a real change of location clears the rows
+                        if (!value || value === field.value) return;
                         field.onChange(value);
-                        if (value) {
-                          form.setValue('storeId', '');
-                        }
+                        form.setValue('storeId', '');
                         form.setValue('items', [
                           {
                             productId: '',
                             subProductId: '',
                             batchId: '',
                             unitOfMeasureId: '',
-                            quantity: 1
+                            quantity: ''
                           }
                         ]);
                         setStoreStockItems([]);
@@ -773,13 +792,13 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
                       instanceId={`product-select-${index}`}
                       options={productOptions}
                       onChange={async (newValue) => {
-                        const newItems = [...field.value];
-                        newItems[index].productId = newValue?.value || '';
-                        newItems[index].subProductId = '';
-                        newItems[index].batchId = '';
-                        newItems[index].unitOfMeasureId = '';
-                        newItems[index].quantity = 1;
-                        field.onChange(newItems);
+                        // The quantity stays as the user typed it
+                        updateItem(index, {
+                          productId: newValue?.value || '',
+                          subProductId: '',
+                          batchId: '',
+                          unitOfMeasureId: ''
+                        });
 
                         if (newValue?.value) {
                           await fetchUnitsOfMeasure(newValue.value);
@@ -811,11 +830,11 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
                       instanceId={`subproduct-select-${index}`}
                       options={subProductOptions}
                       onChange={(newValue) => {
-                        const newItems = [...field.value];
-                        newItems[index].subProductId = newValue?.value || '';
-                        newItems[index].batchId = '';
-                        newItems[index].unitOfMeasureId = '';
-                        field.onChange(newItems);
+                        updateItem(index, {
+                          subProductId: newValue?.value || '',
+                          batchId: '',
+                          unitOfMeasureId: ''
+                        });
                       }}
                       value={
                         subProductOptions.find(
@@ -834,14 +853,14 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
                       instanceId={`batch-select-${index}`}
                       options={batchOptions}
                       onChange={(newValue) => {
-                        const newItems = [...field.value];
-                        newItems[index].batchId = newValue?.value || '';
                         const selectedStock = newValue?.data as StoreStockItem;
-                        if (selectedStock) {
-                          newItems[index].unitOfMeasureId = selectedStock.unitOfMeasure?.id || '';
-                          newItems[index].subProductId = selectedStock.batch.subProduct?.id || '';
-                        }
-                        field.onChange(newItems);
+                        updateItem(index, {
+                          batchId: newValue?.value || '',
+                          ...(selectedStock && {
+                            unitOfMeasureId: selectedStock.unitOfMeasure?.id || '',
+                            subProductId: selectedStock.batch.subProduct?.id || ''
+                          })
+                        });
                       }}
                       value={
                         batchOptions.find((b) => b.value === item.batchId) || null
@@ -865,9 +884,9 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
                         ) || []
                       }
                       onChange={(newValue) => {
-                        const newItems = [...field.value];
-                        newItems[index].unitOfMeasureId = newValue?.value || '';
-                        field.onChange(newItems);
+                        updateItem(index, {
+                          unitOfMeasureId: newValue?.value || ''
+                        });
                       }}
                       value={
                         unitsOfMeasure[item.productId]
@@ -898,54 +917,36 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
                   </div>
 
                   <div>
-                    <FormField
-                      control={form.control}
-                      name={`items.${index}.quantity`}
-                      render={({ field: quantityField, fieldState: quantityFieldState }) => (
-                        <div>
-                          <Input
-                            type='text'
-                            inputMode='decimal'
-                            placeholder='Qty'
-                            value={quantityField.value.toString()}
-                            onChange={(e) => {
-                              const value = e.target.value;
-                              
-                              // Allow numbers, decimal point, and minus sign
-                              const validPattern = /^-?\d*\.?\d*$/;
-                              
-                              if (validPattern.test(value)) {
-                                quantityField.onChange(value);
-                              }
-                            }}
-                            onBlur={(e) => {
-                              const value = e.target.value;
-                              if (value === '' || value === '-' || value === '.') {
-                                // Set to 0 if empty or invalid
-                                quantityField.onChange('0');
-                              } else if (value.endsWith('.')) {
-                                // Remove trailing decimal point
-                                quantityField.onChange(value.slice(0, -1));
-                              }
-                            }}
-                          />
-                          <div className='mt-1 text-xs text-gray-500'>
-                            {(() => {
-                              const numValue = parseFloat(quantityField.value.toString());
-                              if (isNaN(numValue)) {
-                                return 'Enter valid number';
-                              }
-                              return numValue < 0 ? 'Subtraction' : numValue > 0 ? 'Addition' : 'Zero adjustment';
-                            })()}
-                          </div>
-                          {quantityFieldState.error && (
-                            <p className='text-sm font-medium text-destructive mt-1'>
-                              {quantityFieldState.error.message}
-                            </p>
-                          )}
-                        </div>
-                      )}
+                    {/* Held only in `items`: a second field for the same value
+                        used to overwrite it with an old copy */}
+                    <Input
+                      type='text'
+                      inputMode='numeric'
+                      placeholder='Qty'
+                      aria-label={`Quantity for item ${index + 1}`}
+                      value={item.quantity.toString()}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        // Whole numbers only, with an optional minus sign
+                        if (/^-?\d*$/.test(value)) {
+                          updateItem(index, { quantity: value });
+                        }
+                      }}
                     />
+                    <div className='mt-1 text-xs text-gray-500'>
+                      {(() => {
+                        const numValue = parseInt(item.quantity.toString(), 10);
+                        if (isNaN(numValue)) {
+                          return 'Enter quantity';
+                        }
+                        return numValue < 0 ? 'Subtraction' : numValue > 0 ? 'Addition' : 'Zero adjustment';
+                      })()}
+                    </div>
+                    {itemError?.quantity && (
+                      <p className='text-sm font-medium text-destructive mt-1'>
+                        {itemError.quantity.message}
+                      </p>
+                    )}
                   </div>
 
                   <div className='text-muted-foreground text-sm'>
@@ -984,7 +985,7 @@ const getFilteredBatches = (productId: string, subProductId?: string) => {
                       subProductId: '',
                       batchId: '',
                       unitOfMeasureId: '',
-                      quantity: 1
+                      quantity: ''
                     }
                   ]);
                 }}

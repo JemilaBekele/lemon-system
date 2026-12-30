@@ -18,6 +18,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const EXPIRY_WINDOW_DAYS = 60;
 const LIST_SIZE = 8;
 const ALERT_LIST_SIZE = 15;
+const SHOP_ALERT_LIST_SIZE = 50;
 
 const num = (value) => {
   const n = Number(value);
@@ -81,6 +82,93 @@ const stockSelect = {
   },
 };
 
+/**
+ * Products running low in one shop, whatever the stores still hold, so staff
+ * can transfer stock from a store to that shop. A shop is only checked for
+ * products it has held before (it keeps a stock row, even at 0). The level is
+ * the product's warning quantity. `stores` lists where it can come from (not
+ * expired), most first.
+ */
+const getShopLowStock = async (branchId) => {
+  const product = { isActive: true, warningQuantity: { gt: 0 } };
+  const [shopRows, storeRows] = await Promise.all([
+    prisma.shopStock.findMany({
+      where: {
+        batch: { product },
+        ...(branchId ? { shop: { branchId } } : {}),
+      },
+      select: {
+        quantity: true,
+        status: true,
+        shop: { select: { id: true, name: true } },
+        batch: {
+          select: {
+            product: {
+              select: {
+                id: true,
+                name: true,
+                productCode: true,
+                warningQuantity: true,
+              },
+            },
+          },
+        },
+      },
+    }),
+    // Every branch's stores: a transfer can come from any of them
+    prisma.storeStock.findMany({
+      where: {
+        status: 'Available',
+        quantity: { gt: 0 },
+        batch: {
+          product,
+          OR: [{ expiryDate: null }, { expiryDate: { gt: new Date() } }],
+        },
+      },
+      select: {
+        quantity: true,
+        store: { select: { id: true, name: true } },
+        batch: { select: { productId: true } },
+      },
+    }),
+  ]);
+
+  const storesByProduct = new Map();
+  storeRows.forEach(({ quantity, store, batch }) => {
+    const stores = storesByProduct.get(batch.productId) || new Map();
+    const entry = stores.get(store.id) || { name: store.name, quantity: 0 };
+    entry.quantity += quantity;
+    stores.set(store.id, entry);
+    storesByProduct.set(batch.productId, stores);
+  });
+
+  const rows = new Map();
+  shopRows.forEach(({ quantity, status, shop, batch }) => {
+    const key = `${shop.id}|${batch.product.id}`;
+    const row = rows.get(key) || {
+      shop: shop.name,
+      name: batch.product.name,
+      code: batch.product.productCode,
+      quantity: 0,
+      warningQuantity: batch.product.warningQuantity,
+      stores: [
+        ...(storesByProduct.get(batch.product.id) || new Map()).values(),
+      ].sort((a, b) => b.quantity - a.quantity),
+    };
+    if (status === 'Available') row.quantity += quantity;
+    rows.set(key, row);
+  });
+
+  return [...rows.values()]
+    .filter((row) => row.quantity <= row.warningQuantity)
+    .sort(
+      (a, b) =>
+        a.quantity / a.warningQuantity - b.quantity / b.warningQuantity ||
+        a.shop.localeCompare(b.shop) ||
+        a.name.localeCompare(b.name),
+    );
+};
+
 const getBusinessAnalytics = async ({
   from: fromInput,
   to: toInput,
@@ -117,6 +205,7 @@ const getBusinessAnalytics = async ({
     pendingTransfers,
     pendingStockCorrections,
     pendingSaleCorrections,
+    shopLowStock,
   ] = await Promise.all([
     prisma.sell.findMany({
       where: saleWhere(from, to, branchId),
@@ -194,6 +283,7 @@ const getBusinessAnalytics = async ({
     prisma.sellStockCorrection.count({
       where: { status: { in: ['PENDING', 'PARTIAL'] } },
     }),
+    getShopLowStock(branchId),
   ]);
 
   // ---- Sales lines: items sold and breakdowns ----
@@ -398,6 +488,8 @@ const getBusinessAnalytics = async ({
           a.quantity / a.warningQuantity - b.quantity / b.warningQuantity,
       )
       .slice(0, ALERT_LIST_SIZE),
+    shopLowStock: shopLowStock.slice(0, SHOP_ALERT_LIST_SIZE),
+    shopLowStockCount: shopLowStock.length,
     expiring: expiringRows.slice(0, ALERT_LIST_SIZE),
     notSelling: notSelling
       .sort((a, b) => b.quantity - a.quantity)

@@ -5,10 +5,12 @@ module.exports.permissionService = require('./permission.service');
 module.exports.rolePermissionService = require('./rolePermission.service');
 
 module.exports.categoryService = require('./Category.service');
+module.exports.brandService = require('./Brand.service');
 module.exports.authService = require('./auth.service');
 module.exports.companyService = require('./company.service');
 module.exports.branchService = require('./Branch.service');
 module.exports.customerService = require('./Customer.service');
+module.exports.customerHistoryService = require('./customerHistory.service');
 module.exports.shopService = require('./Shop.service');
 module.exports.storeService = require('./Store.service');
 

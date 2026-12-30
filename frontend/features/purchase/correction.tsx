@@ -224,7 +224,8 @@ export default function PurchaseCorrectionForm({
         (!unitOfMeasureId || item.unitOfMeasureId?.toString() === unitOfMeasureId)
     );
 
-    return purchaseItem?.quantity || 0;
+    // What is left after earlier approved corrections
+    return purchaseItem?.correctedQuantity ?? purchaseItem?.quantity ?? 0;
   };
 
   const getUniqueProducts = () => {
@@ -475,10 +476,8 @@ export default function PurchaseCorrectionForm({
     );
   }
 
-  const grandTotal =
-    purchaseData.items?.reduce((total, item) => {
-      return total + (item.totalPrice || 0);
-    }, 0) || 0;
+  // Includes the corrections already approved
+  const grandTotal = Number(purchaseData.grandTotal ?? 0);
 
   return (
     <div className='space-y-6'>

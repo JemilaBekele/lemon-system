@@ -16,6 +16,7 @@ const permissionRouter = require('../routes/permission.route');
 const rolePermissionRouter = require('../routes/rolePermission.route');
 
 const CategoryRouter = require('../routes/Category.route');
+const brandRouter = require('../routes/Brand.route');
 const branchRouter = require('../routes/Branch.route');
 const customerRouter = require('../routes/Customer.route');
 const shopRouter = require('../routes/Shop.route');
@@ -120,6 +121,7 @@ module.exports = async (app) => {
 
   app.use(documentRouter);
   app.use(CategoryRouter);
+  app.use(brandRouter);
   app.use(branchRouter);
   app.use(customerRouter);
   app.use(shopRouter);

@@ -14,6 +14,7 @@ export interface IEmployee {
   branch?: IBranch;
   roleId: string;
   role?: IRole;
+  salesHistoryMonths?: number; // months of own sales the user may see
   status: 'Active' | 'Inactive' | 'Suspended';
   createdAt?: string; // ISO date string
   updatedAt?: string; // ISO date string
@@ -34,6 +35,7 @@ export interface Imployee {
   branch?: IBranch;
   roleId: string;
   role?: IRole;
+  salesHistoryMonths?: number; // months of own sales the user may see
   status: 'Active' | 'Inactive' | 'Suspended';
   createdAt?: string; // ISO date string
   updatedAt?: string; // ISO date string

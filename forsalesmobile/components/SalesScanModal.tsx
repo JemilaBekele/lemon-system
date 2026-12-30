@@ -153,7 +153,9 @@ export default function SalesScanModal({ visible, onClose }: Props) {
         tone: 'info',
         title: label,
         detail:
-          result.reason === 'shop'
+          result.reason === 'variant'
+            ? 'It has several options: choose one on the next page.'
+            : result.reason === 'shop'
             ? 'It is in more than one shop: choose the shop on the next page.'
             : 'It has more than one price: choose the price on the next page.',
       });

@@ -1,8 +1,29 @@
 const httpStatus = require('http-status');
 const ApiError = require('../utils/ApiError');
 const { assertNoDuplicateLines } = require('../utils/documentLines');
+const { assertLinesHaveSubProduct } = require('../utils/batchSubProduct');
 const prisma = require('./prisma');
 const { runStockTransaction } = require('../utils/stockTransaction');
+const {
+  PRICE_CORRECTIONS,
+  roundMoney,
+  derivePaymentStatus,
+  applyCorrections,
+  sumCorrected,
+  lockPurchase,
+  syncPurchaseTotals,
+} = require('../utils/purchaseTotals');
+
+const PURCHASE_CATEGORIES = ['IMPORT', 'LOCAL'];
+
+const assertPurchaseCategory = (category) => {
+  if (!PURCHASE_CATEGORIES.includes(category)) {
+    throw new ApiError(
+      httpStatus.BAD_REQUEST,
+      'Purchase category must be Import or Local',
+    );
+  }
+};
 
 // Items in the order they were entered (lineNo); lines saved before lineNo
 // existed all have 0 and fall back to creation order
@@ -27,9 +48,23 @@ const getPurchaseById = async (id) => {
         },
         orderBy: ITEM_ORDER,
       },
+      StockCorrection: PRICE_CORRECTIONS,
     },
   });
-  return purchase;
+  if (!purchase) return purchase;
+
+  // Lines stay as entered; correctedQuantity / correctedTotal say what is left
+  // after the approved corrections
+  const { StockCorrection: corrections, ...rest } = purchase;
+  const items = applyCorrections(purchase.items, corrections);
+  return {
+    ...rest,
+    items,
+    originalTotal: roundMoney(
+      items.reduce((sum, item) => sum + Number(item.totalPrice), 0),
+    ),
+    correctedTotal: sumCorrected(items),
+  };
 };
 
 // Get Purchase by invoice number
@@ -47,6 +82,7 @@ const getAllPurchases = async (filter = {}) => {
     storeId,
     status,
     paymentStatus,
+    category,
     startDate,
     endDate,
     search,
@@ -68,6 +104,14 @@ const getAllPurchases = async (filter = {}) => {
 
   if (paymentStatus) {
     where.paymentStatus = paymentStatus;
+  }
+
+  // 'none' lists the purchases without a category
+  if (category === 'none') {
+    where.category = null;
+  } else if (category) {
+    assertPurchaseCategory(category);
+    where.category = category;
   }
 
   if (startDate || endDate) {
@@ -108,16 +152,6 @@ const getAllPurchases = async (filter = {}) => {
     count: purchases.length,
   };
 };
-// Money columns hold 2 decimals; round JS arithmetic to match
-const roundMoney = (value) => Math.round(Number(value) * 100) / 100;
-
-// Derive the payment status from the amount paid so far
-const derivePaymentStatus = (amountPaid, grandTotal) => {
-  if (amountPaid <= 0) return 'UNPAID';
-  if (amountPaid < grandTotal) return 'PARTIALLY_PAID';
-  return 'PAID';
-};
-
 // Fields the client may never set through create/update: the receipt status
 // (only acceptPurchase changes it, together with booking the stock), the
 // payment fields (only recordPayment changes them), totals (recomputed from
@@ -142,6 +176,8 @@ const stripSystemFields = (purchaseBody) => {
 };
 
 const createPurchase = async (purchaseBody, userId) => {
+  assertPurchaseCategory(purchaseBody.category);
+
   // Check if invoice number already exists
   if (await getPurchaseByInvoiceNo(purchaseBody.invoiceNo)) {
     throw new ApiError(httpStatus.BAD_REQUEST, 'Invoice number already taken');
@@ -229,6 +265,8 @@ const createPurchase = async (purchaseBody, userId) => {
     // Override the frontend unitOfMeasureId with the one from product
     item.unitOfMeasureId = unitOfMeasureId;
   });
+
+  await assertLinesHaveSubProduct(items);
 
   // Recalculate totalPrice for security
   const validatedItems = items.map((item) => ({
@@ -326,6 +364,10 @@ const updatePurchase = async (purchaseId, purchaseBody, userId) => {
     );
   }
 
+  if (purchaseBody.category !== undefined) {
+    assertPurchaseCategory(purchaseBody.category);
+  }
+
   // Check if invoice number already exists (excluding current purchase)
   if (
     purchaseBody.invoiceNo &&
@@ -421,6 +463,8 @@ const updatePurchase = async (purchaseId, purchaseBody, userId) => {
     // Override the frontend unitOfMeasureId with the one from product
     item.unitOfMeasureId = unitOfMeasureId;
   });
+
+  await assertLinesHaveSubProduct(items);
 
   // Recalculate totalPrice for security
   const validatedItems = items.map((item) => ({
@@ -532,6 +576,9 @@ const updatePurchase = async (purchaseId, purchaseBody, userId) => {
       },
     });
 
+    // Corrections approved while it was still pending keep counting
+    await syncPurchaseTotals(tx, purchaseId, userId);
+
     return purchase;
   });
 
@@ -552,6 +599,74 @@ const sumQuantitiesByBatch = (items) =>
     return acc;
   }, new Map());
 
+// Undo stock movements ({ storeId | shopId, batchId, quantity }): net them per
+// location and batch, move the stock back and record it in the ledger.
+// Returns whether any stock moved.
+const reverseMovements = async (tx, movements, purchase, userId) => {
+  const nets = new Map();
+  movements.forEach((movement) => {
+    const key = [movement.storeId, movement.shopId, movement.batchId].join('|');
+    const net = nets.get(key);
+    if (net) net.quantity += movement.quantity;
+    else nets.set(key, { ...movement });
+  });
+  const changes = [...nets.values()].filter((net) => net.quantity !== 0);
+
+  await Promise.all(
+    changes.map(async (net) => {
+      const { batchId, unitOfMeasureId } = net;
+      const model = net.storeId ? tx.storeStock : tx.shopStock;
+      const location = net.storeId
+        ? { storeId: net.storeId }
+        : { shopId: net.shopId };
+      const quantity = Math.abs(net.quantity);
+
+      // Only take stock back if it is still there. If it has been transferred
+      // or sold, the purchase can't be reversed without making stock wrong.
+      const updated = await model.updateMany({
+        where: {
+          ...location,
+          batchId,
+          ...(net.quantity > 0 ? { quantity: { gte: quantity } } : {}),
+        },
+        data: {
+          quantity:
+            net.quantity > 0
+              ? { decrement: quantity }
+              : { increment: quantity },
+        },
+      });
+      if (updated.count !== 1) {
+        throw new ApiError(
+          httpStatus.BAD_REQUEST,
+          `Insufficient stock to reverse purchase ${
+            purchase.invoiceNo
+          }: batch ${
+            net.batch ? net.batch.batchNumber : batchId
+          } has already been moved out of this location (transferred or sold)`,
+        );
+      }
+
+      await tx.stockLedger.create({
+        data: {
+          ...location,
+          batchId,
+          movementType: net.quantity > 0 ? 'OUT' : 'IN',
+          quantity,
+          unitOfMeasureId,
+          reference: `PURCHASE-DELETE-${purchase.invoiceNo}`,
+          sourceType: 'PURCHASE',
+          sourceId: purchase.id,
+          userId,
+          notes: `Stock reversed from deleted purchase ${purchase.invoiceNo}`,
+          movementDate: new Date(),
+        },
+      });
+    }),
+  );
+  return changes.length > 0;
+};
+
 // Delete Purchase
 const deletePurchase = async (id, userId) => {
   const existingPurchase = await getPurchaseById(id);
@@ -560,6 +675,9 @@ const deletePurchase = async (id, userId) => {
   }
 
   await runStockTransaction(async (tx) => {
+    // Same lock as approving or deleting a correction of this purchase
+    await lockPurchase(tx, id);
+
     // Compare-and-set guard: lock the row and make sure its status hasn't
     // changed since it was read, so a concurrent accept or delete can't
     // slip in between and get its stock reversed twice (or not at all)
@@ -594,56 +712,43 @@ const deletePurchase = async (id, userId) => {
       wasApproved = existingLedgerEntries > 0;
     }
 
-    if (wasApproved) {
-      // 1. Take the stock back out of the store, but only if it is still
-      // there. If it has been transferred or sold the purchase can't be
-      // reversed without making the store's stock wrong.
-      const batchTotals = [
-        ...sumQuantitiesByBatch(existingPurchase.items).values(),
-      ];
-      const decrements = await Promise.all(
-        batchTotals.map((batchTotal) =>
-          tx.storeStock.updateMany({
-            where: {
-              storeId: existingPurchase.storeId,
-              batchId: batchTotal.batchId,
-              quantity: { gte: batchTotal.quantity },
-            },
-            data: {
-              quantity: { decrement: batchTotal.quantity },
-            },
-          }),
+    // What this purchase and its approved corrections put into stock, so the
+    // corrected quantities are taken back rather than the entered ones
+    const corrections = await tx.stockCorrection.findMany({
+      where: { purchaseId: id },
+      include: { items: { include: { batch: true } } },
+    });
+    const movements = [
+      ...(wasApproved
+        ? existingPurchase.items.map((item) => ({
+            ...item,
+            storeId: existingPurchase.storeId,
+            shopId: null,
+          }))
+        : []),
+      ...corrections
+        .filter((correction) => correction.status === 'APPROVED')
+        .flatMap(({ storeId, shopId, items }) =>
+          items.map((item) => ({ ...item, storeId, shopId })),
         ),
-      );
-      decrements.forEach((decrement, index) => {
-        if (decrement.count !== 1) {
-          throw new ApiError(
-            httpStatus.BAD_REQUEST,
-            `Insufficient stock to reverse purchase ${existingPurchase.invoiceNo}: batch ${batchTotals[index].batchNumber} has already been moved out of this store (transferred or sold)`,
-          );
-        }
-      });
+    ];
+    const reversed = await reverseMovements(
+      tx,
+      movements,
+      existingPurchase,
+      userId,
+    );
 
-      // 2. Create reversal ledger entries
-      await Promise.all(
-        existingPurchase.items.map((item) =>
-          tx.stockLedger.create({
-            data: {
-              batchId: item.batchId,
-              storeId: existingPurchase.storeId,
-              movementType: 'OUT',
-              quantity: item.quantity,
-              unitOfMeasureId: item.unitOfMeasureId,
-              reference: `PURCHASE-DELETE-${existingPurchase.invoiceNo}`,
-              sourceType: 'PURCHASE',
-              sourceId: existingPurchase.id,
-              userId,
-              notes: `Stock reversed from deleted purchase ${existingPurchase.invoiceNo}`,
-              movementDate: new Date(),
-            },
-          }),
-        ),
-      );
+    // The corrections go with the purchase: approving or deleting one later
+    // would move stock for a purchase that no longer exists
+    if (corrections.length > 0) {
+      const correctionIds = corrections.map((correction) => correction.id);
+      await tx.stockCorrectionItem.deleteMany({
+        where: { correctionId: { in: correctionIds } },
+      });
+      await tx.stockCorrection.deleteMany({
+        where: { id: { in: correctionIds } },
+      });
     }
 
     // Delete all purchase items
@@ -660,8 +765,10 @@ const deletePurchase = async (id, userId) => {
     await tx.log.create({
       data: {
         action: `Deleted purchase ${existingPurchase.invoiceNo}${
-          wasApproved ? ' and reversed stock' : ''
-        }`,
+          corrections.length > 0
+            ? ` with ${corrections.length} stock correction(s)`
+            : ''
+        }${reversed ? ' and reversed stock' : ''}`,
         userId,
       },
     });

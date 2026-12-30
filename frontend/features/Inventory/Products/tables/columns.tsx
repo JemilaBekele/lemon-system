@@ -7,6 +7,39 @@ import { CalendarDays, Package, Store, ShoppingCart } from 'lucide-react';
 import { IProduct } from '@/models/Product';
 import { ProductCellAction } from './cell-action';
 
+type TStockLevel = 'out' | 'low' | null;
+
+// Same rules as the main dashboard: low = at or below the product's warning
+// quantity (0 = no warning set). Inactive products are not marked.
+const getTotalLevel = (product: IProduct): TStockLevel => {
+  if (!product.isActive) return null;
+  const total = product.stockSummary.totalStock;
+  if (total <= 0) return 'out';
+  return total <= (product.warningQuantity ?? 0) ? 'low' : null;
+};
+
+// A shop is only marked for products it has held before
+const getShopLevel = (
+  product: IProduct,
+  shopName: string,
+  quantity: number
+): TStockLevel => {
+  const warning = product.warningQuantity ?? 0;
+  if (!product.isActive || warning <= 0 || quantity > warning) return null;
+  const hasHeldIt = product.batches?.some((batch) =>
+    batch.ShopStock?.some((stock) => stock.shop?.name === shopName)
+  );
+  if (!hasHeldIt) return null;
+  return quantity <= 0 ? 'out' : 'low';
+};
+
+const StockBadge = ({ level }: { level: TStockLevel }) =>
+  level && (
+    <span className='shrink-0 rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-700 dark:bg-red-950 dark:text-red-300'>
+      {level === 'out' ? 'Out of stock' : 'Low stock'}
+    </span>
+  );
+
 export const productColumns: ColumnDef<IProduct>[] = [
   {
     accessorKey: 'productCode',
@@ -21,13 +54,22 @@ export const productColumns: ColumnDef<IProduct>[] = [
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title='Product Name' />
     ),
-    cell: ({ cell }) => (
+    cell: ({ cell, row }) => (
       <div className='flex items-center gap-2'>
         <Package className='text-muted-foreground h-4 w-4' />
         {cell.getValue<IProduct['name']>()}
+        <StockBadge level={getTotalLevel(row.original)} />
       </div>
     ),
     enableColumnFilter: true
+  },
+  {
+    id: 'brand',
+    accessorFn: (product) => product.brand?.name ?? '',
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} title='Brand' />
+    ),
+    cell: ({ row }) => row.original.brand?.name || '-'
   },
   {
     id: 'shopStocks',
@@ -38,20 +80,34 @@ export const productColumns: ColumnDef<IProduct>[] = [
       const shopStocks = row.original.stockSummary.shopStocks;
       return (
         <div className='space-y-1'>
-          {Object.entries(shopStocks).map(([shopName, stockInfo]) => (
-            <div key={shopName} className='text-sm'>
-              <div className='flex items-center gap-1'>
-                <ShoppingCart className='h-3 w-3 text-blue-500' />
+          {Object.entries(shopStocks).map(([shopName, stockInfo]) => {
+            const quantity = stockInfo.quantity || 0;
+            const level = getShopLevel(row.original, shopName, quantity);
+            return (
+              <div
+                key={shopName}
+                className={`flex items-center gap-1 text-sm ${level ? 'text-red-600 dark:text-red-400' : ''}`}
+              >
+                <ShoppingCart
+                  className={`h-3 w-3 ${level ? '' : 'text-blue-500'}`}
+                />
                 <span className='font-medium'>{shopName}:</span>
-                <span className='text-muted-foreground ml-1'>
-                  {stockInfo.quantity || 0}
+                <span
+                  className={`ml-1 ${level ? 'font-bold' : 'text-muted-foreground'}`}
+                >
+                  {quantity}
                 </span>
                 <span className='text-muted-foreground ml-1'>
                   {stockInfo.branchName || ''}
                 </span>
+                {level && (
+                  <span className='text-xs font-semibold'>
+                    {level === 'out' ? 'Out' : 'Low'}
+                  </span>
+                )}
               </div>
-            </div>
-          ))}
+            );
+          })}
           {Object.keys(shopStocks).length === 0 && (
             <span className='text-muted-foreground text-sm'>No stock</span>
           )}
@@ -202,7 +258,11 @@ export const productColumns: ColumnDef<IProduct>[] = [
                 <Package className='h-3 w-3 text-amber-500' />
                 <span>Total :</span>
               </div>
-              <span className='text-lg'>{totalCombined}</span>
+              <span
+                className={`text-lg ${getTotalLevel(row.original) ? 'text-red-600 dark:text-red-400' : ''}`}
+              >
+                {totalCombined}
+              </span>
             </div>
           </div>
         </div>

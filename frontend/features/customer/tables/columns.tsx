@@ -3,6 +3,7 @@
 import { ColumnDef } from '@tanstack/react-table';
 import { DataTableColumnHeader } from '@/components/ui/table/data-table-column-header';
 import { CalendarDays } from 'lucide-react';
+import Link from 'next/link';
 import { ICustomer } from '@/models/customer';
 import { CustomerCellAction } from './cell-action';
 
@@ -12,7 +13,14 @@ export const customerColumns: ColumnDef<ICustomer>[] = [
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title='Customer Name' />
     ),
-    cell: ({ cell }) => <div>{cell.getValue<ICustomer['name']>()}</div>,
+    cell: ({ cell, row }) => (
+      <Link
+        href={`/dashboard/customer/${row.original.id}/history`}
+        className='hover:text-primary hover:underline'
+      >
+        {cell.getValue<ICustomer['name']>()}
+      </Link>
+    ),
     enableColumnFilter: true
   },
   {

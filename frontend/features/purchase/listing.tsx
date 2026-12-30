@@ -18,10 +18,11 @@ type TLoadResult = {
 };
 
 export default function PurchaseListingPage() {
-  const [{ page, limit, q: search }] = useQueryStates({
+  const [{ page, limit, q: search, purchaseCategory }] = useQueryStates({
     page: parseAsInteger.withDefault(1),
     limit: parseAsInteger.withDefault(10),
-    q: parseAsString.withDefault('')
+    q: parseAsString.withDefault(''),
+    purchaseCategory: parseAsString.withDefault('all')
   });
   const key = `${page}:${limit}`;
   const dataVersion = useDataVersion();
@@ -52,8 +53,11 @@ export default function PurchaseListingPage() {
   // ──────────────────────────────────────────────
   // Client-side search filter (example: supplier name)
   // ──────────────────────────────────────────────
-  const filteredData = result.purchases.filter((item) =>
-    item?.supplier?.name?.toLowerCase().includes(search.toLowerCase())
+  const filteredData = result.purchases.filter(
+    (item) =>
+      item?.supplier?.name?.toLowerCase().includes(search.toLowerCase()) &&
+      (purchaseCategory === 'all' ||
+        (item.category ?? 'none') === purchaseCategory)
   );
 
   // ──────────────────────────────────────────────
@@ -65,7 +69,7 @@ export default function PurchaseListingPage() {
   return (
     <DataTable
       data={paginatedData}
-      totalItems={result.totalCount}
+      totalItems={filteredData.length}
       columns={purchaseColumns}
     />
   );

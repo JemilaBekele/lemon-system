@@ -17,10 +17,13 @@ import {
   FileText,
   Loader2,
   AlertTriangle,
-  RefreshCw,} from 'lucide-react';
+  RefreshCw,
+  Printer
+} from 'lucide-react';
 import {
   IPurchase,
   PURCHASE_PAYMENT_STATUS_LABELS,
+  purchaseCategoryLabel,
   PURCHASE_STATUS_LABELS,
   PurchasePaymentStatus,
   PurchaseStatus,
@@ -52,6 +55,24 @@ import { PERMISSIONS } from '@/stores/permissions';
 type PurchaseViewProps = {
   id?: string;
 };
+
+// The value after approved corrections, with the entered one crossed out
+const CorrectedValue = ({
+  original,
+  current
+}: {
+  original: string;
+  current: string;
+}) => (
+  <>
+    {current}
+    {current !== original && (
+      <span className='text-muted-foreground ml-2 text-xs font-normal line-through'>
+        {original}
+      </span>
+    )}
+  </>
+);
 
 const PurchasedetailPage: React.FC<PurchaseViewProps> = ({ id }) => {
   const [purchase, setPurchase] = useState<IPurchase | null>(null);
@@ -173,11 +194,8 @@ const PurchasedetailPage: React.FC<PurchaseViewProps> = ({ id }) => {
   //   }
   // };
 
-  const refreshStockCorrections = async () => {
-    if (id) {
-      await fetchStockCorrections(id);
-    }
-  };
+  // An approved correction also changes the purchase itself, so reload both
+  const refreshStockCorrections = () => setRefreshTrigger((prev) => prev + 1);
 
   if (loading) {
     return (
@@ -200,12 +218,16 @@ const PurchasedetailPage: React.FC<PurchaseViewProps> = ({ id }) => {
   const subtotal =
     purchase.items?.reduce((sum, item) => sum + (item.totalPrice || 0), 0) || 0;
 
-  const grandTotal = purchase.grandTotal || subtotal;
+  // Already includes approved corrections; 0 is a real total, so no `||`
+  const grandTotal = Number(purchase.grandTotal ?? subtotal);
+  const originalTotal = Number(purchase.originalTotal ?? grandTotal);
+  const isTotalCorrected = originalTotal !== grandTotal;
 
   const isPending = purchase.status === PurchaseStatus.PENDING;
   const isRejected = purchase.status === PurchaseStatus.REJECTED;
   const amountPaid = Number(purchase.amountPaid || 0);
   const balanceDue = Math.max(Number(grandTotal) - amountPaid, 0);
+  const overpaid = Math.max(amountPaid - grandTotal, 0);
   const paymentBadgeClass: Record<PurchasePaymentStatus, string> = {
     [PurchasePaymentStatus.UNPAID]: 'bg-red-500 text-white',
     [PurchasePaymentStatus.PARTIALLY_PAID]: 'bg-yellow-500 text-white',
@@ -214,6 +236,21 @@ const PurchasedetailPage: React.FC<PurchaseViewProps> = ({ id }) => {
 
   return (
    <div className='container mx-auto space-y-4 p-3 md:space-y-6 md:p-6 lg:p-8'>
+  {!isRejected && (
+    <PermissionGuard
+      requiredPermission={PERMISSIONS.PRODUCT.VIEW_ALL.name}
+      fallback='hide'
+    >
+      <div className='flex justify-end'>
+        <Button asChild variant='outline' size='sm'>
+          <Link href={`/dashboard/BarcodeLabels?purchase=${purchase.id}`}>
+            <Printer className='mr-2 h-4 w-4' />
+            Print batch labels
+          </Link>
+        </Button>
+      </div>
+    </PermissionGuard>
+  )}
   {/* Receive / reject - only while the purchase is pending */}
   {isPending && (
     <Card className='shadow-lg'>
@@ -320,6 +357,16 @@ const PurchasedetailPage: React.FC<PurchaseViewProps> = ({ id }) => {
               </div>
             </div>
             
+            <div className='flex items-center gap-2'>
+              <FileText className='text-muted-foreground h-4 w-4 shrink-0' />
+              <div>
+                <p className='font-medium text-sm'>Category:</p>
+                <p className='text-muted-foreground text-sm'>
+                  {purchaseCategoryLabel(purchase.category)}
+                </p>
+              </div>
+            </div>
+
             {purchase.supplier && (
               <div className='flex items-center gap-2'>
                 <User className='text-muted-foreground h-4 w-4 shrink-0' />
@@ -399,6 +446,11 @@ const PurchasedetailPage: React.FC<PurchaseViewProps> = ({ id }) => {
                 <p className='font-medium text-sm'>Total:</p>
                 <p className='text-muted-foreground text-sm'>
                   {grandTotal.toFixed(2)}
+                  {isTotalCorrected && (
+                    <span className='ml-2 line-through'>
+                      {originalTotal.toFixed(2)}
+                    </span>
+                  )}
                 </p>
               </div>
             </div>
@@ -416,96 +468,7 @@ const PurchasedetailPage: React.FC<PurchaseViewProps> = ({ id }) => {
         </div>
       </div>
 
-      {/* Supplier payment */}
-      <div className='space-y-3 rounded-lg border p-4'>
-        <h3 className='flex items-center gap-2 text-base font-semibold md:text-lg'>
-          <Banknote className='text-primary h-4 w-4 md:h-5 md:w-5' />
-          Payment
-        </h3>
-        <div className='grid grid-cols-1 gap-3 text-sm sm:grid-cols-4'>
-          <div>
-            <p className='font-medium'>Status</p>
-            {purchase.paymentStatus ? (
-              <Badge className={paymentBadgeClass[purchase.paymentStatus] ?? ''}>
-                {PURCHASE_PAYMENT_STATUS_LABELS[purchase.paymentStatus] ??
-                  purchase.paymentStatus}
-              </Badge>
-            ) : (
-              <p className='text-muted-foreground'>-</p>
-            )}
-          </div>
-          <div>
-            <p className='font-medium'>Total</p>
-            <p className='text-muted-foreground'>{Number(grandTotal).toFixed(2)}</p>
-          </div>
-          <div>
-            <p className='font-medium'>Amount paid</p>
-            <p className='text-muted-foreground'>{amountPaid.toFixed(2)}</p>
-          </div>
-          <div>
-            <p className='font-medium'>Balance due</p>
-            <p className='text-muted-foreground'>{balanceDue.toFixed(2)}</p>
-          </div>
-        </div>
-
-        {isRejected ? (
-          <p className='text-muted-foreground text-sm'>
-            Payments can&apos;t be recorded on a rejected purchase.
-          </p>
-        ) : (
-          <PermissionGuard
-            requiredPermission={PERMISSIONS.PURCHASE.UPDATE.name}
-          >
-            <div className='flex flex-col gap-2 sm:flex-row sm:items-end'>
-              <div className='w-full sm:w-48'>
-                <label
-                  htmlFor='purchase-amount-paid'
-                  className='mb-1 block text-sm font-medium'
-                >
-                  Total amount paid so far
-                </label>
-                <Input
-                  id='purchase-amount-paid'
-                  type='number'
-                  min={0}
-                  max={Number(grandTotal)}
-                  step='0.01'
-                  value={amountPaidInput}
-                  onChange={(e) => setAmountPaidInput(e.target.value)}
-                  disabled={savingPayment}
-                />
-              </div>
-              <Button
-                size='sm'
-                onClick={handleRecordPayment}
-                disabled={
-                  savingPayment ||
-                  amountPaidInput.trim() === '' ||
-                  Number(amountPaidInput) === amountPaid
-                }
-                className='w-full sm:w-auto'
-              >
-                {savingPayment && (
-                  <Loader2 className='mr-2 h-4 w-4 animate-spin' />
-                )}
-                Record payment
-              </Button>
-              {balanceDue > 0 && (
-                <Button
-                  size='sm'
-                  variant='outline'
-                  type='button'
-                  onClick={() => setAmountPaidInput(Number(grandTotal).toFixed(2))}
-                  disabled={savingPayment}
-                  className='w-full sm:w-auto'
-                >
-                  Fill full amount
-                </Button>
-              )}
-            </div>
-          </PermissionGuard>
-        )}
-      </div>
+   
 
       {/* Purchased Items Table Section */}
      {purchase.items?.length > 0 && (
@@ -543,7 +506,10 @@ const PurchasedetailPage: React.FC<PurchaseViewProps> = ({ id }) => {
               <div>
                 <span className='text-xs font-medium text-gray-500 dark:text-gray-400'>Qty</span>
                 <div className='mt-1 text-sm font-medium'>
-                  {item.quantity}
+                  <CorrectedValue
+                    original={String(item.quantity)}
+                    current={String(item.correctedQuantity ?? item.quantity)}
+                  />
                   {item?.unitOfMeasure?.name && (
                     <span className='ml-1 text-xs text-gray-500 dark:text-gray-400'>
                       {item.unitOfMeasure.name}
@@ -565,7 +531,10 @@ const PurchasedetailPage: React.FC<PurchaseViewProps> = ({ id }) => {
               <div className='flex justify-between'>
                 <span className='text-sm font-medium'>Total</span>
                 <span className='text-sm font-bold text-primary'>
-                  {(item.totalPrice || 0).toFixed(2)}
+                  <CorrectedValue
+                    original={(item.totalPrice || 0).toFixed(2)}
+                    current={(item.correctedTotal ?? item.totalPrice ?? 0).toFixed(2)}
+                  />
                 </span>
               </div>
             </div>
@@ -578,7 +547,10 @@ const PurchasedetailPage: React.FC<PurchaseViewProps> = ({ id }) => {
         <div className='flex justify-between text-sm font-semibold'>
           <span>Grand Total</span>
           <span className='text-primary'>
-            {purchase.items.reduce((sum, item) => sum + (item.totalPrice || 0), 0).toFixed(2)}
+            <CorrectedValue
+                  original={originalTotal.toFixed(2)}
+                  current={grandTotal.toFixed(2)}
+                />
           </span>
         </div>
       </div>
@@ -622,7 +594,10 @@ const PurchasedetailPage: React.FC<PurchaseViewProps> = ({ id }) => {
               </TableCell>
               <TableCell className='whitespace-nowrap text-xs md:text-sm'>
                 <div className='font-medium'>
-                  {item.quantity}
+                  <CorrectedValue
+                    original={String(item.quantity)}
+                    current={String(item.correctedQuantity ?? item.quantity)}
+                  />
                 </div>
               </TableCell>
               <TableCell className='whitespace-nowrap text-xs md:text-sm'>
@@ -632,7 +607,10 @@ const PurchasedetailPage: React.FC<PurchaseViewProps> = ({ id }) => {
               </TableCell>
               <TableCell className='whitespace-nowrap text-xs md:text-sm'>
                 <div className='font-bold text-primary'>
-                  {(item.totalPrice || 0).toFixed(2)}
+                  <CorrectedValue
+                    original={(item.totalPrice || 0).toFixed(2)}
+                    current={(item.correctedTotal ?? item.totalPrice ?? 0).toFixed(2)}
+                  />
                 </div>
               </TableCell>
             </TableRow>
@@ -640,12 +618,15 @@ const PurchasedetailPage: React.FC<PurchaseViewProps> = ({ id }) => {
           
           {/* Total Row on Desktop */}
           <TableRow className='bg-gray-50 dark:bg-gray-800'>
-            <TableCell colSpan={5} className='text-right text-sm font-semibold'>
+            <TableCell colSpan={6} className='text-right text-sm font-semibold'>
               Grand Total
             </TableCell>
             <TableCell className='whitespace-nowrap text-xs md:text-sm'>
               <div className='font-bold text-lg text-primary'>
-                {purchase.items.reduce((sum, item) => sum + (item.totalPrice || 0), 0).toFixed(2)}
+                <CorrectedValue
+                  original={originalTotal.toFixed(2)}
+                  current={grandTotal.toFixed(2)}
+                />
               </div>
             </TableCell>
           </TableRow>

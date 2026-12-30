@@ -5,6 +5,11 @@ const ApiError = require('../utils/ApiError');
 const { assertNoDuplicateLines } = require('../utils/documentLines');
 const prisma = require('./prisma');
 const { runStockTransaction } = require('../utils/stockTransaction');
+const { lockPurchase, syncPurchaseTotals } = require('../utils/purchaseTotals');
+
+// Items in the order they were entered (lineNo); lines saved before lineNo
+// existed all have 0 and fall back to creation order
+const ITEM_ORDER = [{ lineNo: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }];
 
 // Get StockCorrection by ID
 const getStockCorrectionById = async (id) => {
@@ -30,6 +35,7 @@ const getStockCorrectionById = async (id) => {
             batch: true,
             unitOfMeasure: true,
           },
+          orderBy: ITEM_ORDER,
         },
       },
     });
@@ -80,6 +86,7 @@ const getStockCorrectionsByPurchaseId = async (purchaseId) => {
           batch: true,
           unitOfMeasure: true,
         },
+        orderBy: ITEM_ORDER,
       },
     },
     orderBy: {
@@ -373,7 +380,8 @@ const createStockCorrection = async (stockCorrectionBody, userId) => {
       createdById: userId,
       updatedById: userId,
       items: {
-        create: items.map((item) => ({
+        create: items.map((item, index) => ({
+          lineNo: index,
           productId: item.productId,
           subProductId: item.subProductId || null,
           batchId: item.batchId || null,
@@ -390,6 +398,7 @@ const createStockCorrection = async (stockCorrectionBody, userId) => {
           subProduct: true,
           batch: true,
         },
+        orderBy: ITEM_ORDER,
       },
     },
   });
@@ -605,7 +614,8 @@ const updateStockCorrection = async (
         ...cleanedStockCorrectionBody,
         updatedById: userId,
         items: {
-          create: items.map((item) => ({
+          create: items.map((item, index) => ({
+            lineNo: index,
             productId: item.productId,
             subProductId: item.subProductId || null,
             batchId: item.batchId || null,
@@ -622,6 +632,7 @@ const updateStockCorrection = async (
             subProduct: true,
             batch: true,
           },
+          orderBy: ITEM_ORDER,
         },
       },
     });
@@ -684,6 +695,9 @@ const deleteStockCorrection = async (id, userId) => {
   const isApproved = existingStockCorrection.status === 'APPROVED';
 
   const result = await runStockTransaction(async (tx) => {
+    const { purchaseId } = existingStockCorrection;
+    if (purchaseId) await lockPurchase(tx, purchaseId);
+
     // Lock the row at the status we read; if an approve/reject slipped in
     // between, stop instead of deleting with the wrong reversal decision.
     const claimed = await tx.stockCorrection.updateMany({
@@ -768,6 +782,11 @@ const deleteStockCorrection = async (id, userId) => {
       where: { id },
     });
 
+    // The purchase gets its earlier total back
+    if (isApproved && purchaseId) {
+      await syncPurchaseTotals(tx, purchaseId, userId);
+    }
+
     // Create log entry
     await tx.log.create({
       data: {
@@ -800,7 +819,7 @@ const approveStockCorrection = async (stockCorrectionId, userId) => {
   // compare-and-set inside the transaction below.
   const existing = await prisma.stockCorrection.findUnique({
     where: { id: stockCorrectionId },
-    select: { id: true, status: true },
+    select: { id: true, status: true, purchaseId: true },
   });
 
   if (!existing) {
@@ -815,6 +834,8 @@ const approveStockCorrection = async (stockCorrectionId, userId) => {
   }
 
   const result = await runStockTransaction(async (tx) => {
+    if (existing.purchaseId) await lockPurchase(tx, existing.purchaseId);
+
     // Claim the correction first so concurrent approvals cannot both apply stock
     const flipped = await tx.stockCorrection.updateMany({
       where: { id: stockCorrectionId, status: 'PENDING' },
@@ -830,7 +851,7 @@ const approveStockCorrection = async (stockCorrectionId, userId) => {
     // Read the items after the claim so we apply exactly what was approved
     const stockCorrection = await tx.stockCorrection.findUnique({
       where: { id: stockCorrectionId },
-      include: { items: true, store: true, shop: true },
+      include: { items: { orderBy: ITEM_ORDER }, store: true, shop: true },
     });
 
     if (!stockCorrection.storeId === !stockCorrection.shopId) {
@@ -1012,6 +1033,11 @@ const approveStockCorrection = async (stockCorrectionId, userId) => {
           movementDate: now,
         },
       });
+    }
+
+    // A purchase error also changes what the purchase costs
+    if (stockCorrection.purchaseId) {
+      await syncPurchaseTotals(tx, stockCorrection.purchaseId, userId);
     }
 
     // Create log entry with product details

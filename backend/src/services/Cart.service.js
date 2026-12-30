@@ -3,6 +3,7 @@ const ApiError = require('../utils/ApiError');
 const prisma = require('./prisma');
 const sellService = require('./Sell.service');
 const { getAccessibleLocations } = require('../utils/accessibleLocations');
+const { assertLinesHaveSubProduct } = require('../utils/batchSubProduct');
 
 // Get Cart by ID
 const getCartById = async (id) => {
@@ -269,6 +270,7 @@ const createOrUpdateCart = async (cartBody, userId) => {
       'Cart must have at least one item',
     );
   }
+  await assertLinesHaveSubProduct(items);
 
   // Check if user already has an active cart
   const existingCart = await prisma.addToCart.findFirst({
@@ -596,6 +598,8 @@ const addItemToCart = async (cartId, itemData, userId) => {
         'Sub-product does not belong to this product',
       );
     }
+  } else {
+    await assertLinesHaveSubProduct([{ productId }]);
   }
 
   // Determine final unit price (variant price first, then product price)
@@ -691,7 +695,7 @@ const addItemToCart = async (cartId, itemData, userId) => {
  * Shop sales: a scanned barcode adds one unit to the user's open cart.
  * The shop is the user's shop with stock left (or `shopId`); the price is the
  * one already on that cart line, else the item's only price. When the user
- * must choose (several shops or several prices) nothing is added and the
+ * must choose (a variant, several shops or several prices) nothing is added and the
  * choices come back, so the app can open the item to choose there.
  */
 const scanToCart = async (userId, { code, shopId, priceOptionId } = {}) => {
@@ -731,6 +735,10 @@ const scanToCart = async (userId, { code, shopId, priceOptionId } = {}) => {
     item.subProductId,
     locations.shopIds,
   );
+  // The product's own barcode does not say which variant it is
+  if (stock.hasSubProducts) {
+    return { status: 'choose', reason: 'variant', item, shops: [] };
+  }
   const cart = await getCartByUserId(userId);
   const lineFor = (sid) =>
     cart?.items?.find(

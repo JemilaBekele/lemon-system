@@ -1,7 +1,7 @@
 /* eslint-disable import/no-unresolved */
 import { axiosInstance } from "./axiosIntance";
 import { GetParams } from './roleService';
-import { ICustomer } from '@/models/customer';
+import { ICustomer, ICustomerHistory } from '@/models/customer';
 
 interface CustomerResponse {
   success: boolean;
@@ -49,6 +49,17 @@ export const getCustomerById = async (id: string | number) => {
   } catch (error) {
     throw error;
   }
+};
+
+export const getCustomerHistory = async (
+  id: string,
+  { page = 1, limit = 10 }: GetParams = {}
+) => {
+  const response = await axiosInstance.get<ICustomerHistory>(
+    `/customers/${id}/history`,
+    { params: { page, limit } }
+  );
+  return response.data;
 };
 
 export const createCustomer = async (

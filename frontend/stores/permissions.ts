@@ -178,6 +178,12 @@ DASHBOARDS: {
     },
     DELETE: { name: 'DELETE_SUBCATEGORY', description: 'Delete subcategories' }
   },
+  BRAND: {
+    CREATE: { name: 'CREATE_BRAND', description: 'Create new brands' },
+    VIEW_ALL: { name: 'VIEW_ALL_BRANDS', description: 'View all brands' },
+    UPDATE: { name: 'UPDATE_BRAND', description: 'Update brand information' },
+    DELETE: { name: 'DELETE_BRAND', description: 'Delete brands' }
+  },
   UNIT_OF_MEASURE: {
     CREATE: {
       name: 'CREATE_UNIT_OF_MEASURE',

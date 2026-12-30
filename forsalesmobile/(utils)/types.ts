@@ -162,4 +162,5 @@ export interface GetAllSellsUserResponse {
   success: boolean;
   sells: Sell[];
   count: number;
+  historyMonths?: number; // how far back this user may see their sales
 }

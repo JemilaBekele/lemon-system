@@ -24,7 +24,14 @@ import { IUnitOfMeasure } from '@/models/UnitOfMeasure';
 import Select, { SingleValue } from 'react-select';
 import { Modal } from '@/components/ui/modal';
 import { getUnitsOfMeasure } from '@/service/UnitOfMeasure';
+import { getCategories, getSubCategories } from '@/service/Category';
+import { getBrands } from '@/service/Brand';
+import { IBrand } from '@/models/Brand';
+import BrandForm from '../brand/form';
+import { PermissionGuard } from '@/components/PermissionGuard';
+import { PERMISSIONS } from '@/stores/permissions';
 import UnitOfMeasureForm from '../UnitOfMeasure/form';
+import QuickCategoryForm from './quick-category-form';
 import { RefreshCw, Plus, Trash2, X } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { IShop } from '@/models/shop';
@@ -145,6 +152,7 @@ interface ProductFormValues {
   description?: string;
   categoryId: string;
   subCategoryId?: string;
+  brandId: string; // '' = no brand
   unitOfMeasureId: string;
   sellPrice: number | null;
   ecommercePrice: number | null; // price in the e-commerce shop
@@ -167,6 +175,7 @@ interface ProductFormProps {
   subCategories?: {
     category: any; id: string; name: string; categoryId: string 
 }[];
+  brands?: IBrand[];
   unitsOfMeasure?: IUnitOfMeasure[];
   shops?: IShop[];
 }
@@ -317,8 +326,9 @@ function SubProductPricesEditor({
 export default function ProductForm({
   initialData,
   pageTitle,
-  categories = [],
+  categories: initialCategories = [],
   subCategories: initialSubCategories = [],
+  brands: initialBrands = [],
   unitsOfMeasure: initialUnits = [],
   shops: initialShops = []
 }: ProductFormProps) {
@@ -331,9 +341,20 @@ export default function ProductForm({
     initialUnits || []
   );
   const [isUnitModalOpen, setIsUnitModalOpen] = useState(false);
-  const [subCategories, setSubCategories] = useState<
-    { id: string; name: string; categoryId: string }[]
+  const [categories, setCategories] = useState<{ id: string; name: string }[]>(
+    initialCategories || []
+  );
+  // Every subcategory; the field only offers those of the chosen category
+  const [allSubCategories, setAllSubCategories] = useState<
+    NonNullable<ProductFormProps['subCategories']>
   >(initialSubCategories || []);
+  const [brands, setBrands] = useState<IBrand[]>(initialBrands || []);
+  const [isRefreshingBrands, setIsRefreshingBrands] = useState(false);
+  const [isBrandModalOpen, setIsBrandModalOpen] = useState(false);
+  const [isRefreshingCategories, setIsRefreshingCategories] = useState(false);
+  const [quickAdd, setQuickAdd] = useState<'category' | 'subcategory' | null>(
+    null
+  );
 
   const shops = initialShops;
 
@@ -345,6 +366,7 @@ export default function ProductForm({
       description: initialData?.description || '',
       categoryId: initialData?.categoryId || '',
       subCategoryId: initialData?.subCategoryId || '',
+      brandId: initialData?.brandId || '',
       unitOfMeasureId: initialData?.unitOfMeasureId || '',
       sellPrice: initialData?.sellPrice || null,
       ecommercePrice:
@@ -407,33 +429,24 @@ export default function ProductForm({
   // Filter subcategories when category changes
   const selectedCategoryId = form.watch('categoryId');
 
+  const subCategories = useMemo(
+    () =>
+      selectedCategoryId
+        ? allSubCategories.filter(
+            // The category can come nested or as a plain id
+            (sub) => (sub.category?.id || sub.categoryId) === selectedCategoryId
+          )
+        : [],
+    [allSubCategories, selectedCategoryId]
+  );
+
+  // Clear the subcategory if it doesn't belong to the selected category
   useEffect(() => {
-  if (!selectedCategoryId) {
-    setSubCategories([]);
-    form.setValue('subCategoryId', '');
-    return;
-  }
-
-  // Filter subcategories - handle both nested category object and direct categoryId
-  const filteredSubCategories = initialSubCategories.filter((sub) => {
-    // Check if sub has nested category object or direct categoryId property
-    const catId = sub.category?.id || sub.categoryId;
-    return catId === selectedCategoryId;
-  });
-
-  setSubCategories(filteredSubCategories);
-
-  // Reset subcategory if the current one doesn't belong to the selected category
-  const currentSubCategoryId = form.getValues('subCategoryId');
-  if (currentSubCategoryId) {
-    const isValidSubCategory = filteredSubCategories.some(
-      (sub) => sub.id === currentSubCategoryId
-    );
-    if (!isValidSubCategory) {
+    const current = form.getValues('subCategoryId');
+    if (current && !subCategories.some((sub) => sub.id === current)) {
       form.setValue('subCategoryId', '');
     }
-  }
-}, [selectedCategoryId, form, initialSubCategories]);
+  }, [subCategories, form]);
 
   // Handle main product image preview
   useEffect(() => {
@@ -489,6 +502,27 @@ export default function ProductForm({
     [subCategories]
   );
 
+  // Inactive brands are not offered, except the one the product already has
+  const brandOptions: SelectOption[] = useMemo(
+    () =>
+      brands
+        .filter((b) => b.isActive || b.id === initialData?.brandId)
+        .map((b) => ({ value: b.id, label: b.name })),
+    [brands, initialData?.brandId]
+  );
+
+  const refetchBrands = async () => {
+    try {
+      setIsRefreshingBrands(true);
+      setBrands(await getBrands());
+      toast.success('Brands refreshed');
+    } catch {
+      toast.error('Failed to refresh brands');
+    } finally {
+      setIsRefreshingBrands(false);
+    }
+  };
+
   const refetchUnits = async () => {
     try {
       setIsRefreshingUnits(true);
@@ -501,6 +535,80 @@ export default function ProductForm({
       setIsRefreshingUnits(false);
     }
   };
+
+  const refetchCategories = async () => {
+    try {
+      setIsRefreshingCategories(true);
+      const [newCategories, newSubCategories] = await Promise.all([
+        getCategories(),
+        getSubCategories()
+      ]);
+      setCategories(newCategories || []);
+      setAllSubCategories(newSubCategories || []);
+      toast.success('Categories and subcategories refreshed');
+    } catch {
+      toast.error('Failed to refresh categories');
+    } finally {
+      setIsRefreshingCategories(false);
+    }
+  };
+
+  // Add the new entry to its list and select it on the product
+  const handleQuickAdded = (created: any) => {
+    const byName = (a: { name: string }, b: { name: string }) =>
+      a.name.localeCompare(b.name);
+    if (quickAdd === 'category') {
+      setCategories((prev) => [...prev, created].sort(byName));
+      form.setValue('categoryId', created.id, {
+        shouldDirty: true,
+        shouldValidate: true
+      });
+    } else {
+      setAllSubCategories((prev) => [...prev, created].sort(byName));
+      form.setValue('subCategoryId', created.id, { shouldDirty: true });
+    }
+    setQuickAdd(null);
+  };
+
+  const selectedCategory = categories.find((c) => c.id === selectedCategoryId);
+
+  const categoryActions = (kind: 'category' | 'subcategory') => (
+    <div className='flex gap-2'>
+      <Button
+        type='button'
+        variant='outline'
+        size='sm'
+        onClick={refetchCategories}
+        disabled={isRefreshingCategories}
+        className='h-8 w-8 p-0'
+        title={
+          kind === 'category' ? 'Refresh categories' : 'Refresh subcategories'
+        }
+      >
+        <RefreshCw
+          className={`h-4 w-4 ${isRefreshingCategories ? 'animate-spin' : ''}`}
+        />
+      </Button>
+      <PermissionGuard
+        requiredPermission={
+          kind === 'category'
+            ? PERMISSIONS.CATEGORY.CREATE.name
+            : PERMISSIONS.SUBCATEGORY.CREATE.name
+        }
+        fallback='hide'
+      >
+        <Button
+          type='button'
+          variant='link'
+          size='sm'
+          onClick={() => setQuickAdd(kind)}
+          disabled={kind === 'subcategory' && !selectedCategory}
+        >
+          + Add New
+        </Button>
+      </PermissionGuard>
+    </div>
+  );
 
   const handleMainImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -992,7 +1100,10 @@ export default function ProductForm({
                     control={form.control}
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Category</FormLabel>
+                        <div className='flex items-center justify-between'>
+                          <FormLabel>Category</FormLabel>
+                          {categoryActions('category')}
+                        </div>
                         <FormControl>
                           <Select
                             options={categoryOptions}
@@ -1015,7 +1126,10 @@ export default function ProductForm({
                     control={form.control}
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Subcategory (Optional)</FormLabel>
+                        <div className='flex items-center justify-between'>
+                          <FormLabel>Subcategory (Optional)</FormLabel>
+                          {categoryActions('subcategory')}
+                        </div>
                         <FormControl>
                           <Select
                             isDisabled={!selectedCategoryId}
@@ -1040,6 +1154,64 @@ export default function ProductForm({
                                   ? 'No subcategories available'
                                   : 'Select a subcategory'
                             }
+                            styles={isDark ? darkStyles : {}}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    name='brandId'
+                    control={form.control}
+                    render={({ field }) => (
+                      <FormItem>
+                        <div className='flex items-center justify-between'>
+                          <FormLabel>Brand (Optional)</FormLabel>
+                          <div className='flex gap-2'>
+                            <Button
+                              type='button'
+                              variant='outline'
+                              size='sm'
+                              onClick={refetchBrands}
+                              disabled={isRefreshingBrands}
+                              className='h-8 w-8 p-0'
+                              title='Refresh brands'
+                            >
+                              <RefreshCw
+                                className={`h-4 w-4 ${isRefreshingBrands ? 'animate-spin' : ''}`}
+                              />
+                            </Button>
+                            <PermissionGuard
+                              requiredPermission={PERMISSIONS.BRAND.CREATE.name}
+                              fallback='hide'
+                            >
+                              <Button
+                                type='button'
+                                variant='link'
+                                size='sm'
+                                onClick={() => setIsBrandModalOpen(true)}
+                              >
+                                + Add New
+                              </Button>
+                            </PermissionGuard>
+                          </div>
+                        </div>
+                        <FormControl>
+                          <Select
+                            options={brandOptions}
+                            onChange={(option) =>
+                              field.onChange(option?.value || '')
+                            }
+                            value={
+                              brandOptions.find(
+                                (b) => b.value === field.value
+                              ) || null
+                            }
+                            placeholder='Search or select a brand...'
+                            isSearchable
+                            isClearable
                             styles={isDark ? darkStyles : {}}
                           />
                         </FormControl>
@@ -1405,6 +1577,47 @@ export default function ProductForm({
           initialData={null}
           closeModal={() => setIsUnitModalOpen(false)}
         />
+      </Modal>
+      <Modal
+        title='Add Brand'
+        description='Create a new brand'
+        isOpen={isBrandModalOpen}
+        onClose={() => setIsBrandModalOpen(false)}
+        size='sm'
+      >
+        {isBrandModalOpen && (
+          <BrandForm
+            onSaved={(brand) => {
+              setBrands((prev) =>
+                [...prev, brand].sort((a, b) => a.name.localeCompare(b.name))
+              );
+              form.setValue('brandId', brand.id, { shouldDirty: true });
+              setIsBrandModalOpen(false);
+            }}
+            onCancel={() => setIsBrandModalOpen(false)}
+          />
+        )}
+      </Modal>
+      <Modal
+        title={quickAdd === 'subcategory' ? 'Add Subcategory' : 'Add Category'}
+        description={
+          quickAdd === 'subcategory'
+            ? `Create a new subcategory in ${selectedCategory?.name || 'the selected category'}`
+            : 'Create a new category'
+        }
+        isOpen={quickAdd !== null}
+        onClose={() => setQuickAdd(null)}
+        size='sm'
+      >
+        {quickAdd && (
+          <QuickCategoryForm
+            parentCategory={
+              quickAdd === 'subcategory' ? selectedCategory : undefined
+            }
+            onCreated={handleQuickAdded}
+            onCancel={() => setQuickAdd(null)}
+          />
+        )}
       </Modal>
     </>
   );

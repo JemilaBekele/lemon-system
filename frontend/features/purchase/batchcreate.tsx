@@ -11,7 +11,7 @@ import {
   FormMessage
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import * as z from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
@@ -24,8 +24,9 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select';
-import { IProduct, ISubProduct } from '@/models/Product';
-import { createProductBatchSingle, getProducts, getSubProductsByProductId } from '@/service/Product';
+import { IProduct } from '@/models/Product';
+import { createProductBatchSingle, getProducts } from '@/service/Product';
+import { useBatchSubProducts } from '@/hooks/use-batch-subproducts';
 
 const formSchema = z.object({
   batchNumber: z.string().min(1, {
@@ -62,9 +63,7 @@ export default function CreateProductBatchModal({
 }: CreateProductBatchModalProps) {
   const router = useRouter();
   const [products, setProducts] = useState<IProduct[]>([]);
-  const [subProducts, setSubProducts] = useState<ISubProduct[]>([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
-  const [loadingSubProducts, setLoadingSubProducts] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   // Fetch products on mount
@@ -94,30 +93,21 @@ export default function CreateProductBatchModal({
     }
   });
 
-  // Fetch subproducts when product changes
-  useEffect(() => {
-    const fetchSubProducts = async () => {
-      const productId = form.getValues('productId');
-      if (productId) {
-        try {
-          setLoadingSubProducts(true);
-          const subProductsData = await getSubProductsByProductId(productId);
-          setSubProducts(subProductsData || []);
-        } catch  {
-          toast.error('Failed to load subproducts');
-          setSubProducts([]);
-        } finally {
-          setLoadingSubProducts(false);
-        }
-      } else {
-        setSubProducts([]);
-      }
-    };
-
-    fetchSubProducts();
-  }, [form]);
+  const productId = useWatch({ control: form.control, name: 'productId' });
+  const { subProducts, loadingSubProducts } = useBatchSubProducts(
+    productId,
+    initialSubProductId
+  );
 
   const onSubmit = async (data: z.infer<typeof formSchema>) => {
+    if (loadingSubProducts) return;
+    if (subProducts.length > 0 && !data.subProductId) {
+      form.setError('subProductId', {
+        message: 'Subproduct is required for this product'
+      });
+      return;
+    }
+
     try {
       setSubmitting(true);
 
@@ -174,6 +164,7 @@ export default function CreateProductBatchModal({
                       field.onChange(value);
                       // Clear subproduct when product changes
                       form.setValue('subProductId', '');
+                      form.clearErrors('subProductId');
                     }}
                     value={field.value}
                     disabled={loadingProducts || !!initialProductId}
@@ -204,20 +195,27 @@ export default function CreateProductBatchModal({
               name='subProductId'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Subproduct (Optional)</FormLabel>
+                  <FormLabel>
+                    Subproduct{subProducts.length > 0 ? ' *' : ''}
+                  </FormLabel>
                   <Select
-                    onValueChange={field.onChange}
+                    onValueChange={(value) => {
+                      field.onChange(value);
+                      form.clearErrors('subProductId');
+                    }}
                     value={field.value}
-                    disabled={loadingSubProducts || !form.getValues('productId')}
+                    disabled={loadingSubProducts || subProducts.length === 0}
                   >
                     <FormControl>
                       <SelectTrigger>
                         <SelectValue placeholder={
-                          !form.getValues('productId') 
+                          !productId 
                             ? 'Select product first' 
                             : loadingSubProducts 
                             ? 'Loading subproducts...' 
-                            : 'Select subproduct (optional)'
+                            : subProducts.length === 0
+                            ? 'No subproducts for this product'
+                            : 'Select subproduct'
                         } />
                       </SelectTrigger>
                     </FormControl>
@@ -282,7 +280,7 @@ export default function CreateProductBatchModal({
               <Button variant='outline' type='button' onClick={closeModal}>
                 Cancel
               </Button>
-              <Button type='submit' disabled={loadingProducts || submitting}>
+              <Button type='submit' disabled={loadingProducts || loadingSubProducts || submitting}>
                 {submitting ? 'Creating...' : 'Create Batch'}
               </Button>
             </div>

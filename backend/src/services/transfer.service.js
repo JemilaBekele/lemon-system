@@ -6,6 +6,10 @@ const { assertNoDuplicateLines } = require('../utils/documentLines');
 const prisma = require('./prisma');
 const { runStockTransaction } = require('../utils/stockTransaction');
 
+// Items in the order they were entered (lineNo); lines saved before lineNo
+// existed all have 0 and fall back to creation order
+const ITEM_ORDER = [{ lineNo: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }];
+
 // Never send password hashes or other account fields with a transfer
 const USER_SUMMARY = { id: true, name: true, email: true };
 const LOCATION_SUMMARY = { id: true, name: true, branchId: true };
@@ -29,6 +33,7 @@ const getTransferById = async (id) => {
           batch: true,
           unitOfMeasure: true, // ✅ Added unit of measure
         },
+        orderBy: ITEM_ORDER,
       },
     },
   });
@@ -224,6 +229,7 @@ const getTransferBatchesById = async (transferId) => {
       where: { id: transferId },
       include: {
         items: {
+          orderBy: ITEM_ORDER,
           select: {
             batch: {
               include: {
@@ -609,8 +615,9 @@ const createTransfer = async (transferBody, userId) => {
       ...cleanedTransferBody,
       createdById: userId,
       items: {
-        create: items.map((item) => {
+        create: items.map((item, index) => {
           const itemData = {
+            lineNo: index,
             batchId: item.batchId,
             unitOfMeasureId: item.subProductId
               ? subProductUnitMap[item.subProductId] // Use subproduct's unit measure
@@ -636,6 +643,7 @@ const createTransfer = async (transferBody, userId) => {
           subProduct: true,
           batch: true,
         },
+        orderBy: ITEM_ORDER,
       },
     },
   });
@@ -888,8 +896,9 @@ const updateTransfer = async (transferId, transferBody, userId) => {
       data: {
         ...cleanedTransferBody,
         items: {
-          create: items.map((item) => {
+          create: items.map((item, index) => {
             const itemData = {
+              lineNo: index,
               batchId: item.batchId,
               unitOfMeasureId: item.subProductId
                 ? subProductUnitMap[item.subProductId] // Use subproduct's unit measure
@@ -915,6 +924,7 @@ const updateTransfer = async (transferId, transferBody, userId) => {
             subProduct: true,
             batch: true,
           },
+          orderBy: ITEM_ORDER,
         },
       },
     });
@@ -988,6 +998,7 @@ const deleteTransfer = async (id, userId) => {
 
       const items = await tx.transferItem.findMany({
         where: { transferId: id },
+        orderBy: ITEM_ORDER,
       });
       const movementDate = new Date();
 
@@ -1189,7 +1200,10 @@ const completeTransfer = async (transferId, userId) => {
     }
 
     // Re-read items now that the transfer row is locked
-    const items = await tx.transferItem.findMany({ where: { transferId } });
+    const items = await tx.transferItem.findMany({
+      where: { transferId },
+      orderBy: ITEM_ORDER,
+    });
     if (items.length === 0) {
       throw new ApiError(httpStatus.BAD_REQUEST, 'Transfer has no items');
     }

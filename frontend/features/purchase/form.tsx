@@ -16,7 +16,11 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select';
-import { IPurchase } from '@/models/purchase';
+import {
+  IPurchase,
+  PURCHASE_CATEGORY_OPTIONS,
+  PurchaseCategory
+} from '@/models/purchase';
 import { IProduct, IProductBatch, ISubProduct } from '@/models/Product';
 import { getStores } from '@/service/store';
 import {
@@ -49,6 +53,7 @@ interface FormValues {
   invoiceNo: string;
   supplierId: string;
   storeId: string;
+  category: PurchaseCategory | '';
   purchaseDate: string;
   notes?: string;
   items: FormItemValues[];
@@ -95,6 +100,7 @@ export default function PurchaseForm({
       invoiceNo: initialData?.invoiceNo || '',
       supplierId: initialData?.supplierId?.toString() || '',
       storeId: initialData?.storeId?.toString() || '',
+      category: initialData?.category || '',
       purchaseDate: initialData?.purchaseDate
         ? new Date(initialData.purchaseDate).toISOString().split('T')[0]
         : format(new Date(), 'yyyy-MM-dd'),
@@ -243,10 +249,14 @@ export default function PurchaseForm({
   }) => {
     setShowBatchModal(false);
 
+    // The subproduct may have been chosen in the modal rather than on the row
+    const batchSubProductId =
+      createdBatch?.subProductId || selectedSubProductForBatch;
+
     if (selectedProductForBatch) {
       try {
-        const cacheKey = selectedSubProductForBatch
-          ? `${selectedProductForBatch}-${selectedSubProductForBatch}`
+        const cacheKey = batchSubProductId
+          ? `${selectedProductForBatch}-${batchSubProductId}`
           : selectedProductForBatch;
 
         setLoadingBatches((prev) => ({
@@ -262,7 +272,7 @@ export default function PurchaseForm({
 
         const batchData = await getProductBatches(
           selectedProductForBatch, 
-          selectedSubProductForBatch
+          batchSubProductId
         );
         setBatches((prev) => ({
           ...prev,
@@ -281,23 +291,27 @@ export default function PurchaseForm({
           row &&
           (!createdBatch.productId ||
             createdBatch.productId === row.productId) &&
-          (createdBatch.subProductId || '') === (row.subProductId || '')
+          (!row.subProductId || row.subProductId === batchSubProductId)
         ) {
           const updatedItems = [...currentItems];
           updatedItems[batchRowIndex!] = {
             ...row,
+            subProductId: batchSubProductId,
             batchId: createdBatch.id.toString()
           };
           form.setValue('items', updatedItems);
-          form.clearErrors(`items.${batchRowIndex!}.batchId`);
+          form.clearErrors([
+            `items.${batchRowIndex!}.batchId`,
+            `items.${batchRowIndex!}.subProductId`
+          ]);
         }
 
         toast.success('Batch created successfully');
       } catch {
         toast.error('Failed to refresh batches');
       } finally {
-        const cacheKey = selectedSubProductForBatch 
-          ? `${selectedProductForBatch}-${selectedSubProductForBatch}`
+        const cacheKey = batchSubProductId
+          ? `${selectedProductForBatch}-${batchSubProductId}`
           : selectedProductForBatch;
         
         setLoadingBatches((prev) => ({
@@ -329,6 +343,11 @@ export default function PurchaseForm({
     form.setValue('items', updatedItems);
   };
 
+  // A row must name the subproduct when its product has active ones
+  const needsSubProduct = (item: FormItemValues) =>
+    !item.subProductId &&
+    (subProducts[item.productId] ?? []).some((sp) => sp.isActive);
+
   const validateForm = (data: FormValues): { isValid: boolean; errors: Record<string, string> } => {
     const errors: Record<string, string> = {};
     
@@ -347,6 +366,11 @@ export default function PurchaseForm({
       errors.storeId = 'Store is required';
     }
 
+    // Validate category
+    if (!data.category) {
+      errors.category = 'Purchase category is required';
+    }
+
     // Validate purchaseDate
     if (!data.purchaseDate || data.purchaseDate.trim() === '') {
       errors.purchaseDate = 'Purchase Date is required';
@@ -361,6 +385,10 @@ export default function PurchaseForm({
     data.items.forEach((item, index) => {
       if (!item.productId || item.productId.trim() === '') {
         errors[`items.${index}.productId`] = 'Product is required';
+      }
+
+      if (needsSubProduct(item)) {
+        errors[`items.${index}.subProductId`] = 'Subproduct is required';
       }
 
       if (!item.batchId || item.batchId.trim() === '') {
@@ -417,7 +445,7 @@ export default function PurchaseForm({
         }
       });
       // On a long purchase the highlighted row may be off screen
-      toast.error('Some items need fixing. Check the highlighted rows.');
+      toast.error('Some fields need fixing. Check the highlighted ones.');
       return;
     }
 
@@ -613,6 +641,34 @@ export default function PurchaseForm({
                 )}
               </div>
 
+              {/* Purchase category */}
+              <div className='space-y-2'>
+                <Label htmlFor='category'>Purchase Category</Label>
+                <ShadcnSelect
+                  value={form.watch('category')}
+                  onValueChange={(value) => {
+                    form.setValue('category', value as PurchaseCategory);
+                    form.clearErrors('category');
+                  }}
+                >
+                  <SelectTrigger id='category'>
+                    <SelectValue placeholder='Select Import or Local' />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PURCHASE_CATEGORY_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </ShadcnSelect>
+                {form.formState.errors.category && (
+                  <p className='text-sm font-medium text-destructive'>
+                    {form.formState.errors.category.message}
+                  </p>
+                )}
+              </div>
+
               {/* Purchase Date */}
               <div className='space-y-2'>
                 <Label htmlFor='purchaseDate'>Purchase Date</Label>
@@ -706,12 +762,16 @@ export default function PurchaseForm({
                         instanceId={`subproduct-select-${index}`}
                         options={
                           Array.isArray(subProducts[item.productId])
-                            ? subProducts[item.productId].map(
-                                (subProduct) => ({
+                            ? subProducts[item.productId]
+                                .filter(
+                                  (subProduct) =>
+                                    subProduct.isActive ||
+                                    subProduct.id === item.subProductId
+                                )
+                                .map((subProduct) => ({
                                   value: subProduct.id.toString(),
                                   label: subProduct.name
-                                })
-                              )
+                                }))
                             : []
                         }
                         onChange={(newValue) => {
@@ -720,6 +780,7 @@ export default function PurchaseForm({
                           newItems[index].subProductId = newSubProductId;
                           newItems[index].batchId = '';
                           form.setValue('items', newItems);
+                          form.clearErrors(`items.${index}.subProductId`);
                           
                           if (item.productId) {
                             fetchBatches(item.productId, newSubProductId);
@@ -741,7 +802,9 @@ export default function PurchaseForm({
                           loadingSubProducts[item.productId]
                             ? 'Loading subproducts...'
                             : item.productId
-                            ? 'Select subproduct (optional)'
+                            ? needsSubProduct(item)
+                              ? 'Select subproduct *'
+                              : 'No subproducts'
                             : 'Select product first'
                         }
                         isSearchable
@@ -754,6 +817,11 @@ export default function PurchaseForm({
                         noOptionsMessage={() => 'No subproducts available'}
                         isClearable
                       />
+                      {form.formState.errors.items?.[index]?.subProductId && (
+                        <p className='mt-1 text-xs text-destructive'>
+                          {form.formState.errors.items[index]?.subProductId?.message}
+                        </p>
+                      )}
                     </div>
 
                     {/* Batch */}
@@ -792,6 +860,8 @@ export default function PurchaseForm({
                           placeholder={
                             loadingBatches[batchCacheKey]
                               ? 'Loading batches...'
+                              : needsSubProduct(item)
+                              ? 'Select subproduct first'
                               : item.productId
                               ? 'Select batch'
                               : 'Select product first'
@@ -799,6 +869,7 @@ export default function PurchaseForm({
                           isSearchable
                           isDisabled={
                             !item.productId ||
+                            needsSubProduct(item) ||
                             loadingBatches[batchCacheKey]
                           }
                           isLoading={loadingBatches[batchCacheKey]}

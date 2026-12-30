@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   ScrollView,
@@ -7,8 +7,6 @@ import {
   Text,
   Button,
   Spinner,
-  Input,
-  Image,
 } from 'tamagui';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -16,16 +14,12 @@ import {
   Modal as RNModal,
   View,
   TouchableWithoutFeedback,
-  KeyboardAvoidingView,
-  Platform,
-  Keyboard,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { SellItem, ProductBatch, DeliveryData } from '@/(utils)/types';
+import type { SellItem, DeliveryData } from '@/(utils)/types';
 import {
   getSellByIdByUser,
-  getAvailableBatchesByProductAndShop,
   partialSaleDelivery,
 } from '@/(services)/api/sell';
 import { formatMoney } from '@/(utils)/format';
@@ -35,9 +29,16 @@ import ScanPackModal from '@/components/ScanPackModal';
 import {
   lineLabel,
   scanProgress,
-  scannedCodesFor,
+  scannedBatches,
+  scannedCount,
+  deliveryItemsFor,
+  formatExpiry,
+  isFullyScanned,
+  packableItems,
+  type PackBatches,
   type ScanCounts,
 } from '@/(utils)/packScan';
+import { getPackBatches } from '@/(services)/api/barcode';
 
 // Presentation palette (white, black text, orange accent) - same as the sales app
 const C = {
@@ -112,14 +113,6 @@ const secondaryBtn = {
   pressStyle: { backgroundColor: C.subtle, borderColor: C.border },
 } as const;
 
-const dangerBtn = {
-  backgroundColor: 'white',
-  borderColor: C.danger,
-  borderWidth: 1,
-  borderRadius: 10,
-  pressStyle: { backgroundColor: '#FEF2F2', borderColor: C.danger },
-} as const;
-
 const getProductName = (item: SellItem) =>
   item.product?.name || `Product ${item.productId?.slice(-8) || 'Unknown'}`;
 
@@ -130,16 +123,6 @@ const getSubProductLabel = (item?: SellItem | null): string | null => {
   return sub.subProductCode ? `${sub.name} (${sub.subProductCode})` : sub.name;
 };
 
-interface BatchSelection {
-  batchId: string;
-  quantity: number;
-  maxQuantity: number;
-}
-
-interface SelectedBatches {
-  [itemId: string]: BatchSelection[];
-}
-
 export default function SellDetailPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -148,14 +131,10 @@ export default function SellDetailPage() {
   
   // Local state
   const [refreshing, setRefreshing] = useState(false);
-  const [activeItem, setActiveItem] = useState<SellItem | null>(null);
-  const [showBatchModal, setShowBatchModal] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
-  const [batchQuantities, setBatchQuantities] = useState<Record<string, string>>({});
-  const [selectedBatches, setSelectedBatches] = useState<SelectedBatches>({});
   const [deliverySuccess, setDeliverySuccess] = useState(false);
-  // Units scanned per line while packing
+  // Units scanned per line and batch while packing
   const [scanCounts, setScanCounts] = useState<ScanCounts>({});
   const [showScanner, setShowScanner] = useState(false);
 
@@ -182,34 +161,22 @@ export default function SellDetailPage() {
   // server checks it too
   const scanRequired = !!sell;
 
-  // TanStack Query for fetching available batches
+  // The batches each line can be packed from; a scan picks one of them
   const {
-    data: batchesData,
-    isLoading: batchesLoading,
+    data: packBatches = {},
     error: batchesError,
     refetch: refetchBatches,
   } = useQuery({
-    queryKey: [
-      'availableBatches',
-      activeItem?.shopId,
-      activeItem?.productId,
-      activeItem?.subProductId ?? null,
-    ],
-    queryFn: () => {
-      if (!activeItem?.shopId || !activeItem?.productId) {
-        throw new Error('Missing shop or product information');
-      }
-      // A sub-product line may only use that sub-product's batches
-      return getAvailableBatchesByProductAndShop(
-        activeItem.shopId,
-        activeItem.productId,
-        activeItem.subProductId
-      );
-    },
-    enabled: !!activeItem?.shopId && !!activeItem?.productId,
+    queryKey: ['packBatches', sellId],
+    queryFn: () => getPackBatches(sellId!),
+    enabled: !!sellId,
   });
 
-  const availableBatches = batchesData?.batches || [];
+  const reloadBatches = async (): Promise<PackBatches> => {
+    const { data, error } = await refetchBatches();
+    if (error) throw error;
+    return data || {};
+  };
 
   // TanStack Mutation for partial delivery
   const partialDeliveryMutation = useMutation({
@@ -219,8 +186,6 @@ export default function SellDetailPage() {
       setShowConfirmModal(false);
       setDeliverySuccess(true);
       setShowSuccessModal(true);
-      // Clear selected batches
-      setSelectedBatches({});
       setScanCounts({});
     },
     onError: (error: Error) => {
@@ -233,61 +198,11 @@ export default function SellDetailPage() {
       refetchSell();
       queryClient.invalidateQueries({ queryKey: ['sell', sellId] });
       queryClient.invalidateQueries({ queryKey: ['sells'] });
-      queryClient.invalidateQueries({ queryKey: ['availableBatches'] });
+      queryClient.invalidateQueries({ queryKey: ['packBatches', sellId] });
     },
   });
 
   const deliveryProcessing = partialDeliveryMutation.isPending;
-
-  // Helper functions
-  const getSelectedBatchesForItem = useMemo(() => (itemId: string) => {
-    return selectedBatches[itemId] || [];
-  }, [selectedBatches]);
-
-  const getTotalSelectedQuantity = useMemo(() => (itemId: string) => {
-    const batches = selectedBatches[itemId] || [];
-    return batches.reduce((total, batch) => total + batch.quantity, 0);
-  }, [selectedBatches]);
-
-  const isItemFullyAllocated = useMemo(() => (itemId: string, requiredQuantity: number) => {
-    const totalSelected = getTotalSelectedQuantity(itemId);
-    return totalSelected === requiredQuantity;
-  }, [getTotalSelectedQuantity]);
-
-  // Get remaining quantity needed for active item
-  const getRemainingQuantityNeeded = useMemo(() => {
-    if (!activeItem) return 0;
-    const totalSelected = getTotalSelectedQuantity(activeItem.id);
-    return Math.max(0, activeItem.quantity - totalSelected);
-  }, [activeItem, getTotalSelectedQuantity]);
-
-  // Calculate available quantity considering already selected batches
-  const getAvailableQuantityForBatch = useMemo(() => (batch: ProductBatch) => {
-    // availableQuantity = what this shop holds of the batch
-    const batchStock = batch.availableQuantity || 0;
-    if (!activeItem) return batchStock;
-
-    const selectedBatch = getSelectedBatchesForItem(activeItem.id)
-      .find(b => b.batchId === batch.id);
-    
-    if (selectedBatch) {
-      // If already selected, available = total stock - already selected quantity
-      return Math.max(0, batchStock - selectedBatch.quantity);
-    }
-    
-    return batchStock;
-  }, [activeItem, getSelectedBatchesForItem]);
-
-  // Validate if entered quantity is valid for a batch
-  const isValidQuantity = useMemo(() => (batchId: string, quantity: number) => {
-    if (quantity <= 0) return false;
-    
-    const batch = availableBatches.find(b => b.id === batchId);
-    if (!batch) return false;
-    
-    const availableQuantity = getAvailableQuantityForBatch(batch);
-    return quantity <= availableQuantity;
-  }, [availableBatches, getAvailableQuantityForBatch]);
 
   useEffect(() => {
     if (sellError) {
@@ -304,7 +219,7 @@ export default function SellDetailPage() {
   const handleRefresh = async () => {
     if (!sellId) return;
     setRefreshing(true);
-    await refetchSell();
+    await Promise.all([refetchSell(), refetchBatches()]);
     setRefreshing(false);
   };
 
@@ -312,246 +227,10 @@ export default function SellDetailPage() {
     router.back();
   };
 
-  const handleOpenBatchModal = (item: SellItem) => {
-    if (!item.shopId || !item.productId) {
-      Alert.alert('Error', 'Item missing shop or product information');
-      return;
-    }
-    
-    if (activeItem?.id === item.id) {
-      // Same query key: reload so the quantities are current
-      refetchBatches();
-    }
-    setActiveItem(item);
-    setShowBatchModal(true);
-  };
-
-  const handleBatchQuantityChange = (batchId: string, value: string) => {
-    // Only allow numeric input
-    const numericValue = value.replace(/[^0-9]/g, '');
-    
-    // Don't allow starting with 0 unless it's just 0
-    if (numericValue.length > 1 && numericValue.startsWith('0')) {
-      setBatchQuantities(prev => ({
-        ...prev,
-        [batchId]: numericValue.substring(1),
-      }));
-      return;
-    }
-    
-    setBatchQuantities(prev => ({
-      ...prev,
-      [batchId]: numericValue,
-    }));
-  };
-
-  const handleSelectBatch = (batch: ProductBatch) => {
-    if (!activeItem) return;
-    
-    const quantity = parseInt(batchQuantities[batch.id] || '0');
-    
-    if (quantity <= 0) {
-      Alert.alert('Error', 'Please enter a valid quantity greater than 0');
-      return;
-    }
-    
-    // Check if quantity exceeds available stock
-    const availableQuantity = getAvailableQuantityForBatch(batch);
-    
-    if (quantity > availableQuantity) {
-      Alert.alert('Insufficient Stock', 
-        `Maximum available quantity is ${availableQuantity} units. ` +
-        `You're trying to allocate ${quantity} units.`);
-      return;
-    }
-    
-    // Check if quantity exceeds remaining needed
-    const remainingNeeded = getRemainingQuantityNeeded;
-    if (quantity > remainingNeeded) {
-      Alert.alert('Quantity Exceeds Need',
-        `Item only needs ${remainingNeeded} more units. ` +
-        `You're trying to allocate ${quantity} units.`);
-      return;
-    }
-    
-    setSelectedBatches(prev => {
-      const itemBatches = prev[activeItem.id] || [];
-      const existingBatchIndex = itemBatches.findIndex(b => b.batchId === batch.id);
-      
-      if (existingBatchIndex >= 0) {
-        // Update existing batch quantity
-        const updatedBatches = [...itemBatches];
-        updatedBatches[existingBatchIndex] = {
-          ...updatedBatches[existingBatchIndex],
-          quantity: updatedBatches[existingBatchIndex].quantity + quantity,
-        };
-        return {
-          ...prev,
-          [activeItem.id]: updatedBatches,
-        };
-      } else {
-        // Add new batch
-        return {
-          ...prev,
-          [activeItem.id]: [
-            ...itemBatches,
-            {
-              batchId: batch.id,
-              quantity,
-              maxQuantity: availableQuantity,
-            },
-          ],
-        };
-      }
-    });
-    
-    // Clear input for this batch
-    setBatchQuantities(prev => ({
-      ...prev,
-      [batch.id]: '',
-    }));
-  };
-
-  // Handle assigning all remaining needed quantity
-  const handleAssignAllRemaining = (batch: ProductBatch) => {
-    if (!activeItem) return;
-    
-    const remainingNeeded = getRemainingQuantityNeeded;
-    const availableQuantity = getAvailableQuantityForBatch(batch);
-    
-    if (remainingNeeded <= 0) {
-      Alert.alert('Info', 'Item is already fully allocated');
-      return;
-    }
-    
-    if (availableQuantity < remainingNeeded) {
-      Alert.alert('Insufficient Stock', 
-        `Only ${availableQuantity} units available, but need ${remainingNeeded}. ` +
-        'Will allocate as much as possible.');
-      
-      // Allocate what's available
-      if (availableQuantity > 0) {
-        setSelectedBatches(prev => {
-          const itemBatches = prev[activeItem.id] || [];
-          const existingBatchIndex = itemBatches.findIndex(b => b.batchId === batch.id);
-          
-          if (existingBatchIndex >= 0) {
-            const updatedBatches = [...itemBatches];
-            updatedBatches[existingBatchIndex] = {
-              ...updatedBatches[existingBatchIndex],
-              quantity: updatedBatches[existingBatchIndex].quantity + availableQuantity,
-            };
-            return {
-              ...prev,
-              [activeItem.id]: updatedBatches,
-            };
-          } else {
-            return {
-              ...prev,
-              [activeItem.id]: [
-                ...itemBatches,
-                {
-                  batchId: batch.id,
-                  quantity: availableQuantity,
-                  maxQuantity: availableQuantity,
-                },
-              ],
-            };
-          }
-        });
-      }
-      return;
-    }
-    
-    setSelectedBatches(prev => {
-      const itemBatches = prev[activeItem.id] || [];
-      const existingBatchIndex = itemBatches.findIndex(b => b.batchId === batch.id);
-      
-      if (existingBatchIndex >= 0) {
-        const updatedBatches = [...itemBatches];
-        updatedBatches[existingBatchIndex] = {
-          ...updatedBatches[existingBatchIndex],
-          quantity: updatedBatches[existingBatchIndex].quantity + remainingNeeded,
-        };
-        return {
-          ...prev,
-          [activeItem.id]: updatedBatches,
-        };
-      } else {
-        return {
-          ...prev,
-          [activeItem.id]: [
-            ...itemBatches,
-            {
-              batchId: batch.id,
-              quantity: remainingNeeded,
-              maxQuantity: availableQuantity,
-            },
-          ],
-        };
-      }
-    });
-    
-    // Clear any input for this batch
-    setBatchQuantities(prev => ({
-      ...prev,
-      [batch.id]: '',
-    }));
-  };
-
-  const handleRemoveBatch = (batchId: string) => {
-    if (!activeItem) return;
-    
-    setSelectedBatches(prev => {
-      const itemBatches = prev[activeItem.id] || [];
-      const updatedBatches = itemBatches.filter(b => b.batchId !== batchId);
-      
-      if (updatedBatches.length === 0) {
-        const newState = { ...prev };
-        delete newState[activeItem.id];
-        return newState;
-      }
-      
-      return {
-        ...prev,
-        [activeItem.id]: updatedBatches,
-      };
-    });
-  };
-
-  const handleClearItemBatches = (itemId: string) => {
-    setSelectedBatches(prev => {
-      const newState = { ...prev };
-      delete newState[itemId];
-      return newState;
-    });
-  };
-
+  // Every line whose units are all scanned, with its batches
   const prepareDeliveryData = (): DeliveryData | null => {
-    if (!sell) return null;
-    
-    const items: { itemId: string; batches: { batchId: string; quantity: number }[] }[] = [];
-    
-    sell.items?.forEach(item => {
-      const selectedBatchesForItem = getSelectedBatchesForItem(item.id);
-      
-      if (selectedBatchesForItem.length > 0) {
-        items.push({
-          itemId: item.id,
-          batches: selectedBatchesForItem.map(batch => ({
-            batchId: batch.batchId,
-            quantity: batch.quantity,
-          })),
-          ...(scanRequired && { scannedCodes: scannedCodesFor(item, scanCounts) }),
-        });
-      }
-    });
-    
-    if (items.length === 0) {
-      return null;
-    }
-    
-    return { items };
+    const items = deliveryItemsFor(sell?.items || [], packBatches, scanCounts);
+    return items.length > 0 ? { items } : null;
   };
 
   const handleSubmitDelivery = () => {
@@ -559,46 +238,33 @@ export default function SellDetailPage() {
     
     const deliveryData = prepareDeliveryData();
     if (!deliveryData) {
-      Alert.alert('Error', 'No batches selected for delivery');
-      return;
-    }
-
-    // Every unit going out must have been scanned
-    if (scanRequired) {
-      const notScanned = (sell?.items || [])
-        .filter(item => getSelectedBatchesForItem(item.id).length > 0)
-        .filter(item => (scanCounts[item.id] || 0) !== getTotalSelectedQuantity(item.id))
-        .map(item => `• ${lineLabel(item)}: ${scanCounts[item.id] || 0} of ${getTotalSelectedQuantity(item.id)} scanned`);
-      if (notScanned.length > 0) {
-        Alert.alert(
-          'Scan all items first',
-          `Scan every item you pack before delivery:\n\n${notScanned.join('\n')}`,
-          [
-            { text: 'Scan now', onPress: () => setShowScanner(true) },
-            { text: 'Cancel', style: 'cancel' },
-          ]
-        );
-        return;
-      }
-    }
-    
-    const allItemsAllocated = sell?.items?.every(item => {
-      const selectedQuantity = getTotalSelectedQuantity(item.id);
-      return selectedQuantity === item.quantity;
-    });
-    
-    if (!allItemsAllocated) {
       Alert.alert(
-        'Incomplete Allocation',
-        'Some items are not fully allocated with batches. Please allocate batches for all items before delivery.',
+        'Scan the items first',
+        'Scan the batch label of every item you pack. The batch is filled in by the scan.',
         [
-          { text: 'Continue Anyway', onPress: () => setShowConfirmModal(true) },
+          { text: 'Scan now', onPress: () => setShowScanner(true) },
           { text: 'Cancel', style: 'cancel' },
         ]
       );
       return;
     }
-    
+
+    const notReady = packableItems(sell?.items || [])
+      .filter(item => !isFullyScanned(item, scanCounts))
+      .map(item => `• ${lineLabel(item)}: ${scannedCount(scanCounts, item.id)} of ${item.quantity} scanned`);
+    if (notReady.length > 0) {
+      Alert.alert(
+        'Some items are not fully scanned',
+        `These stay pending:\n\n${notReady.join('\n')}`,
+        [
+          { text: 'Keep scanning', onPress: () => setShowScanner(true) },
+          { text: 'Deliver the rest', onPress: () => setShowConfirmModal(true) },
+          { text: 'Cancel', style: 'cancel' },
+        ]
+      );
+      return;
+    }
+
     setShowConfirmModal(true);
   };
 
@@ -801,9 +467,10 @@ export default function SellDetailPage() {
               Order Items ({sell.items?.length || 0})
             </Text>
             {sell.items?.map((item) => {
-              const selectedBatchesForItem = getSelectedBatchesForItem(item.id);
-              const totalSelected = getTotalSelectedQuantity(item.id);
-              const isFullyAllocated = isItemFullyAllocated(item.id, item.quantity);
+              const pickedBatches = scannedBatches(item.id, packBatches, scanCounts);
+              const scanned = scannedCount(scanCounts, item.id);
+              const fullyScanned = scanned >= item.quantity;
+              const firstBatch = packBatches[item.id]?.[0];
               const subLabel = getSubProductLabel(item);
 
               return (
@@ -861,48 +528,29 @@ export default function SellDetailPage() {
                     <XStack justifyContent="space-between" alignItems="center">
                       <XStack alignItems="center" gap={6}>
                         <Ionicons
-                          name={(scanCounts[item.id] || 0) >= item.quantity ? 'checkmark-circle' : 'barcode-outline'}
+                          name={fullyScanned ? 'checkmark-circle' : 'barcode-outline'}
                           size={16}
-                          color={(scanCounts[item.id] || 0) >= item.quantity ? C.success : C.label}
+                          color={fullyScanned ? C.success : C.label}
                         />
                         <Text fontSize={13} color={C.label} fontWeight="600">Scanned</Text>
                       </XStack>
                       <Text
                         fontSize={13}
                         fontWeight="700"
-                        color={(scanCounts[item.id] || 0) >= item.quantity ? C.success : C.label}
+                        color={fullyScanned ? C.success : C.label}
                       >
-                        {scanCounts[item.id] || 0}/{item.quantity}
+                        {scanned}/{item.quantity}
                       </Text>
                     </XStack>
                   ) : null}
 
-                  {/* Batch Allocation Status */}
-                  <YStack gap={8} borderTopWidth={1} borderTopColor={C.border} paddingTop={10}>
-                    <XStack justifyContent="space-between" alignItems="center">
-                      <Text fontSize={13} color={C.label} fontWeight="600">
-                        Batch Allocation
-                      </Text>
-                      <XStack alignItems="center" gap={4}>
-                        {isFullyAllocated ? (
-                          <Ionicons name="checkmark-circle" size={16} color={C.success} />
-                        ) : null}
-                        <Text
-                          fontSize={13}
-                          fontWeight="600"
-                          color={isFullyAllocated ? C.success : C.label}
-                        >
-                          {totalSelected}/{item.quantity} units allocated
-                        </Text>
-                      </XStack>
-                    </XStack>
-
-                    {/* Selected Batches */}
-                    {selectedBatchesForItem.length > 0 ? (
-                      <YStack gap={6}>
-                        {selectedBatchesForItem.map((batch, idx) => (
+                  {/* Batches, filled in by the scans */}
+                  {item.itemSaleStatus === 'PENDING' ? (
+                    <YStack gap={8} borderTopWidth={1} borderTopColor={C.border} paddingTop={10}>
+                      {pickedBatches.length > 0 ? (
+                        pickedBatches.map((batch) => (
                           <XStack
-                            key={idx}
+                            key={batch.batchId}
                             justifyContent="space-between"
                             alignItems="center"
                             backgroundColor={C.subtle}
@@ -915,52 +563,25 @@ export default function SellDetailPage() {
                             <XStack alignItems="center" gap={6} flex={1}>
                               <Ionicons name="cube-outline" size={14} color={C.muted} />
                               <Text fontSize={12} fontWeight="600" color={C.text}>
-                                Batch {batch.batchId.slice(-6)}
+                                Batch {batch.batchNumber}
                               </Text>
                             </XStack>
-                            <XStack alignItems="center" gap={8}>
-                              <Text fontSize={12} color={C.muted}>
-                                {batch.quantity} units
-                              </Text>
-                              <Button
-                                size="$2"
-                                {...dangerBtn}
-                                onPress={() => handleRemoveBatch(batch.batchId)}
-                              >
-                                <Text fontSize={12} fontWeight="600" color={C.danger}>Remove</Text>
-                              </Button>
-                            </XStack>
+                            <Text fontSize={12} color={C.muted}>
+                              {batch.quantity} units
+                            </Text>
                           </XStack>
-                        ))}
-                      </YStack>
-                    ) : null}
-
-                    {/* Allocate Batch Button */}
-                    {item.itemSaleStatus === 'PENDING' ? (
-                      <XStack gap={8}>
-                        <Button
-                          flex={1}
-                          size="$3"
-                          {...secondaryBtn}
-                          onPress={() => handleOpenBatchModal(item)}
-                          icon={<Ionicons name="layers-outline" size={16} color={C.accent} />}
-                        >
-                          <Text color={C.text} fontWeight="600" fontSize={13}>
-                            {selectedBatchesForItem.length > 0 ? 'Add More Batches' : 'Allocate Batches'}
-                          </Text>
-                        </Button>
-                        {selectedBatchesForItem.length > 0 ? (
-                          <Button
-                            size="$3"
-                            {...dangerBtn}
-                            onPress={() => handleClearItemBatches(item.id)}
-                          >
-                            <Text color={C.danger} fontWeight="600" fontSize={13}>Clear</Text>
-                          </Button>
-                        ) : null}
-                      </XStack>
-                    ) : null}
-                  </YStack>
+                        ))
+                      ) : (
+                        <Text fontSize={12} color={C.muted}>
+                          {batchesError
+                            ? 'Could not load the batches. Tap Refresh below.'
+                            : firstBatch
+                              ? `Take first: batch ${firstBatch.batchNumber} (${formatExpiry(firstBatch.expiryDate)})`
+                              : 'No stock of this item in the shop'}
+                        </Text>
+                      )}
+                    </YStack>
+                  ) : null}
                 </YStack>
               );
             })}
@@ -1021,8 +642,8 @@ export default function SellDetailPage() {
                   </Text>
                   <Text color={C.muted} fontSize={13}>
                     {sell.saleStatus === 'PARTIALLY_DELIVERED'
-                      ? 'Some items are still pending. Allocate remaining batches and submit for delivery.'
-                      : 'Allocate batches for all items, then submit for delivery.'}
+                      ? 'Some items are still pending. Scan them, then submit for delivery.'
+                      : 'Scan the batch label of every item, then submit for delivery.'}
                   </Text>
                 </YStack>
               </XStack>
@@ -1071,315 +692,6 @@ export default function SellDetailPage() {
         </YStack>
       </ScrollView>
 
-      {/* Batch Selection Modal */}
-      <RNModal
-        visible={showBatchModal}
-        animationType="slide"
-        transparent={true}
-        onRequestClose={() => {
-          Keyboard.dismiss();
-          setShowBatchModal(false);
-        }}
-      >
-        <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
-          <KeyboardAvoidingView
-            style={{ flex: 1 }}
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          >
-            <YStack
-              flex={1}
-              backgroundColor="rgba(0,0,0,0.4)"
-              justifyContent="flex-end"
-            >
-              <TouchableWithoutFeedback>
-                <YStack
-                  backgroundColor="white"
-                  borderTopLeftRadius={20}
-                  borderTopRightRadius={20}
-                  padding={16}
-                  maxHeight="85%"
-                >
-                  <ScrollView
-                    showsVerticalScrollIndicator={false}
-                    keyboardShouldPersistTaps="handled"
-                  >
-                    <YStack gap={12}>
-                      <XStack justifyContent="space-between" alignItems="center">
-                        <Text color={C.text} fontSize={20} fontWeight="700">Available Batches</Text>
-                        <Button
-                          size="$3"
-                          circular
-                          {...secondaryBtn}
-                          onPress={() => {
-                            Keyboard.dismiss();
-                            setShowBatchModal(false);
-                          }}
-                          icon={<Ionicons name="close" size={18} color={C.text} />}
-                        />
-                      </XStack>
-
-                      {/* Product Information with Image */}
-                      {activeItem ? (
-                        <XStack
-                          gap={12}
-                          alignItems="center"
-                          borderWidth={1}
-                          borderColor={C.border}
-                          borderRadius={12}
-                          padding={12}
-                          backgroundColor={C.subtle}
-                        >
-                          <AppImage path={activeItem?.subProduct?.imageUrl || activeItem?.product?.imageUrl} size={56} radius={8} zoomable title={getProductName(activeItem)} />
-                          <YStack flex={1} gap={2}>
-                            <Text fontWeight="700" color={C.text} numberOfLines={2}>
-                              {getProductName(activeItem)}
-                              {getSubProductLabel(activeItem) ? ` — ${getSubProductLabel(activeItem)}` : ''}
-                            </Text>
-                            {activeItem.shop?.name ? (
-                              <Text fontSize={12} color={C.muted} numberOfLines={1}>
-                                Shop: {activeItem.shop.name}
-                              </Text>
-                            ) : null}
-                            <XStack justifyContent="space-between" marginTop={2}>
-                              <Text fontSize={12} color={C.label}>
-                                Needed: {activeItem.quantity} units
-                              </Text>
-                              <Text fontSize={12} color={C.accent} fontWeight="700">
-                                Remaining: {getRemainingQuantityNeeded} units
-                              </Text>
-                            </XStack>
-                          </YStack>
-                        </XStack>
-                      ) : null}
-
-                      {batchesLoading ? (
-                        <YStack alignItems="center" padding="$8">
-                          <Spinner size="large" color={C.accent} />
-                          <Text marginTop="$4" color={C.muted}>
-                            Loading available batches...
-                          </Text>
-                        </YStack>
-                      ) : batchesError ? (
-                        <XStack
-                          alignItems="center"
-                          gap={8}
-                          borderWidth={1}
-                          borderColor={C.border}
-                          borderRadius={12}
-                          padding={12}
-                        >
-                          <Ionicons name="alert-circle-outline" size={18} color={C.danger} />
-                          <Text color={C.text} flex={1}>
-                            Error loading batches: {batchesError.message}
-                          </Text>
-                        </XStack>
-                      ) : availableBatches.length === 0 ? (
-                        <YStack
-                          alignItems="center"
-                          gap={8}
-                          borderWidth={1}
-                          borderColor={C.border}
-                          borderRadius={12}
-                          padding={16}
-                        >
-                          <Ionicons name="cube-outline" size={22} color={C.muted} />
-                          <Text color={C.muted} textAlign="center">
-                            No batches available for this product in the selected shop.
-                          </Text>
-                        </YStack>
-                      ) : (
-                        <YStack gap={10}>
-                          {availableBatches.map((batch) => {
-                            const selected = activeItem && getSelectedBatchesForItem(activeItem.id)
-                              .some(b => b.batchId === batch.id);
-                            const availableQuantity = getAvailableQuantityForBatch(batch);
-                            const enteredQuantity = parseInt(batchQuantities[batch.id] || '0');
-                            const isQuantityValid = isValidQuantity(batch.id, enteredQuantity);
-                            const remainingNeeded = getRemainingQuantityNeeded;
-
-                            // Check if entered quantity exceeds remaining needed
-                            const exceedsRemaining = enteredQuantity > remainingNeeded;
-                            const canAllocate = enteredQuantity > 0 && isQuantityValid;
-                            const inputInvalid = exceedsRemaining || !(isQuantityValid || enteredQuantity === 0);
-
-                            return (
-                              <YStack
-                                key={batch.id}
-                                backgroundColor="white"
-                                borderWidth={1}
-                                borderColor={selected ? C.accent : C.border}
-                                borderRadius={12}
-                                padding={12}
-                                gap={10}
-                              >
-                                <XStack justifyContent="space-between" alignItems="center" gap={8}>
-                                  <YStack flex={1}>
-                                    <Text fontWeight="700" color={C.text}>
-                                      Batch #{batch.batchNumber || batch.id.slice(-6)}
-                                    </Text>
-                                    <XStack alignItems="center" gap={4}>
-                                      <Ionicons name="calendar-outline" size={12} color={C.muted} />
-                                      <Text fontSize={12} color={C.muted}>
-                                        Expiry: {batch.expiryDate ? new Date(batch.expiryDate).toLocaleDateString() : 'N/A'}
-                                      </Text>
-                                    </XStack>
-                                  </YStack>
-                                  <YStack
-                                    backgroundColor={availableQuantity > 0 ? '#DCFCE7' : '#FEE2E2'}
-                                    paddingHorizontal={10}
-                                    paddingVertical={3}
-                                    borderRadius={999}
-                                  >
-                                    <Text
-                                      fontSize={12}
-                                      fontWeight="700"
-                                      color={availableQuantity > 0 ? '#166534' : '#991B1B'}
-                                    >
-                                      {availableQuantity} available
-                                    </Text>
-                                  </YStack>
-                                </XStack>
-
-                                {selected ? (
-                                  <XStack
-                                    alignItems="center"
-                                    justifyContent="center"
-                                    gap={6}
-                                    backgroundColor={C.accentTint}
-                                    padding={8}
-                                    borderRadius={10}
-                                  >
-                                    <Ionicons name="checkmark-circle" size={16} color={C.accent} />
-                                    <Text color={C.text} fontSize={13} fontWeight="600">
-                                      Selected for allocation
-                                    </Text>
-                                  </XStack>
-                                ) : availableQuantity > 0 ? (
-                                  <YStack gap={8}>
-                                    {/* Manual Quantity Input with red styling when exceeding */}
-                                    <YStack gap={6}>
-                                      <Input
-                                        placeholder={`Enter quantity (max: ${availableQuantity})`}
-                                        placeholderTextColor={C.placeholder}
-                                        value={batchQuantities[batch.id] || ''}
-                                        onChangeText={(value) => handleBatchQuantityChange(batch.id, value)}
-                                        keyboardType="numeric"
-                                        backgroundColor="white"
-                                        borderRadius={10}
-                                        borderWidth={1}
-                                        borderColor={inputInvalid ? C.danger : C.border}
-                                        focusStyle={{ borderColor: inputInvalid ? C.danger : C.accent }}
-                                        color={C.text}
-                                        onSubmitEditing={Keyboard.dismiss}
-                                        onBlur={() => {
-                                          // Automatically allocate when user finishes typing
-                                          if (enteredQuantity > 0 && isQuantityValid && !exceedsRemaining) {
-                                            handleSelectBatch(batch);
-                                          } else if (exceedsRemaining) {
-                                            Alert.alert(
-                                              "Quantity Exceeds Need",
-                                              `Only ${remainingNeeded} units remaining needed. ` +
-                                              `You entered ${enteredQuantity} units.`
-                                            );
-                                          }
-                                        }}
-                                      />
-
-                                      {/* Warning message for exceeding */}
-                                      {exceedsRemaining ? (
-                                        <XStack alignItems="center" gap={6}>
-                                          <Ionicons name="alert-circle-outline" size={14} color={C.danger} />
-                                          <Text fontSize={12} color={C.danger} fontWeight="600">
-                                            Exceeds remaining needed by {enteredQuantity - remainingNeeded} units
-                                          </Text>
-                                        </XStack>
-                                      ) : null}
-
-                                      {/* Allocate button with conditional styling */}
-                                      <Button
-                                        {...(exceedsRemaining ? dangerBtn : canAllocate ? primaryBtn : secondaryBtn)}
-                                        onPress={() => {
-                                          if (exceedsRemaining) {
-                                            Alert.alert(
-                                              "Quantity Exceeds Need",
-                                              `Only ${remainingNeeded} units remaining needed. ` +
-                                              `Please reduce quantity to ${remainingNeeded} or less.`
-                                            );
-                                          } else if (enteredQuantity > 0 && isQuantityValid) {
-                                            handleSelectBatch(batch);
-                                          } else if (enteredQuantity > 0) {
-                                            Alert.alert(
-                                              "Invalid Quantity",
-                                              `Maximum available quantity is ${availableQuantity} units.`
-                                            );
-                                          } else {
-                                            Alert.alert("Error", "Please enter a quantity greater than 0");
-                                          }
-                                        }}
-                                        disabled={exceedsRemaining}
-                                        opacity={exceedsRemaining ? 0.7 : 1}
-                                      >
-                                        <Text
-                                          fontWeight="700"
-                                          color={exceedsRemaining ? C.danger : canAllocate ? 'white' : C.text}
-                                        >
-                                          {exceedsRemaining ? "Exceeds Allocation" : "Allocate"}
-                                        </Text>
-                                      </Button>
-                                    </YStack>
-
-                                    {/* Quick Action Button for remaining needed */}
-                                    {availableQuantity >= remainingNeeded && remainingNeeded > 0 ? (
-                                      <Button
-                                        {...secondaryBtn}
-                                        onPress={() => handleAssignAllRemaining(batch)}
-                                        icon={<Ionicons name="flash-outline" size={16} color={C.accent} />}
-                                      >
-                                        <Text color={C.text} fontWeight="600">
-                                          Assign All Remaining Needed
-                                        </Text>
-                                      </Button>
-                                    ) : null}
-                                  </YStack>
-                                ) : (
-                                  <XStack
-                                    alignItems="center"
-                                    justifyContent="center"
-                                    gap={6}
-                                    backgroundColor={C.subtle}
-                                    padding={8}
-                                    borderRadius={10}
-                                  >
-                                    <Ionicons name="close-circle-outline" size={16} color={C.danger} />
-                                    <Text color={C.label} fontSize={13}>
-                                      No stock available
-                                    </Text>
-                                  </XStack>
-                                )}
-                              </YStack>
-                            );
-                          })}
-                        </YStack>
-                      )}
-
-                      <Button
-                        {...secondaryBtn}
-                        onPress={() => {
-                          Keyboard.dismiss();
-                          setShowBatchModal(false);
-                        }}
-                      >
-                        <Text color={C.text} fontWeight="600">Close</Text>
-                      </Button>
-                    </YStack>
-                  </ScrollView>
-                </YStack>
-              </TouchableWithoutFeedback>
-            </YStack>
-          </KeyboardAvoidingView>
-        </TouchableWithoutFeedback>
-      </RNModal>
-
       {/* Confirmation Modal */}
       <RNModal
         visible={showConfirmModal}
@@ -1421,7 +733,7 @@ export default function SellDetailPage() {
                 {/* Items included in this delivery */}
                 <YStack gap={6} borderWidth={1} borderColor={C.border} borderRadius={12} padding={12}>
                   {sell.items
-                    ?.filter(item => getTotalSelectedQuantity(item.id) > 0)
+                    ?.filter(item => isFullyScanned(item, scanCounts))
                     .map(item => {
                       const subLabel = getSubProductLabel(item);
                       return (
@@ -1431,7 +743,7 @@ export default function SellDetailPage() {
                             {subLabel ? ` — ${subLabel}` : ''}
                           </Text>
                           <Text fontSize={13} fontWeight="700" color={C.accent}>
-                            {getTotalSelectedQuantity(item.id)}/{item.quantity}
+                            {scannedCount(scanCounts, item.id)}/{item.quantity}
                           </Text>
                         </XStack>
                       );
@@ -1524,6 +836,8 @@ export default function SellDetailPage() {
           visible={showScanner}
           onClose={() => setShowScanner(false)}
           items={sell.items || []}
+          batches={packBatches}
+          reloadBatches={reloadBatches}
           counts={scanCounts}
           onCountsChange={setScanCounts}
           orderLabel={sell.externalOrderNumber ? `Order ${sell.externalOrderNumber}` : sell.invoiceNo}

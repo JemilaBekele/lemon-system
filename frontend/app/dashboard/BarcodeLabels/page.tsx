@@ -9,17 +9,22 @@ export const metadata = {
   title: 'Dashboard: Barcode Labels'
 };
 
-export default function Page() {
+type PageProps = {
+  searchParams: Promise<{ purchase?: string }>;
+};
+
+export default async function Page({ searchParams }: PageProps) {
+  const { purchase } = await searchParams;
   return (
     <PageContainer scrollable>
       <div className='flex flex-1 flex-col space-y-4'>
         <Heading
           title='Barcode Labels'
-          description='Print barcode labels for products and variants. Store keepers scan them when packing online orders.'
+          description='Print a label for every batch. Store keepers scan them when packing, so the right item and batch go out.'
         />
         <Separator />
         <PermissionGuard requiredPermission={PERMISSIONS.PRODUCT.VIEW_ALL.name}>
-          <BarcodeLabelsPage />
+          <BarcodeLabelsPage key={purchase ?? 'all'} purchaseId={purchase} />
         </PermissionGuard>
       </div>
     </PageContainer>

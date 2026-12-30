@@ -21,6 +21,7 @@ const getSell = catchAsync(async (req, res) => {
   if (!sell) {
     throw new ApiError(httpStatus.NOT_FOUND, 'Sale not found');
   }
+  await sellService.assertWithinSalesHistory(sell, req.user.id);
   res.status(httpStatus.OK).send({
     success: true,
     sell,

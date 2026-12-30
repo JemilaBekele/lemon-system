@@ -24,7 +24,7 @@ export interface DeliveryBatch {
 export interface DeliveryItem {
   itemId: string;
   batches: DeliveryBatch[];
-  // Online orders: the barcode of every unit scanned while packing
+  // The batch barcode of every unit scanned while packing
   scannedCodes?: string[];
 }
 

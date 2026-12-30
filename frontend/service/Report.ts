@@ -223,6 +223,17 @@ export interface IBusinessAnalytics {
   byShop: { name: string; amount: number; quantity: number }[];
   byCategory: { name: string; amount: number; quantity: number }[];
   lowStock: { name: string; code?: string; quantity: number; warningQuantity: number }[];
+  // Low in one shop; `stores` = where it can be transferred from
+  // (both missing from an older backend)
+  shopLowStock?: {
+    shop: string;
+    name: string;
+    code?: string;
+    quantity: number;
+    warningQuantity: number;
+    stores: { name: string; quantity: number }[];
+  }[];
+  shopLowStockCount?: number;
   expiring: {
     product: string;
     code?: string;

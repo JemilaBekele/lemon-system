@@ -31,6 +31,8 @@ import {
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { getCategories, getSubCategories } from "@/service/Category";
+import { getBrands } from "@/service/Brand";
+import { IBrand } from "@/models/Brand";
 import { getUnitsOfMeasure } from "@/service/UnitOfMeasure";
 import { createProduct, getProducts } from "@/service/Product";
 import { ICategory } from "@/models/Category";
@@ -47,6 +49,7 @@ type TSubCategory = {
 type TLookups = {
   categories: ICategory[];
   subCategories: TSubCategory[];
+  brands: IBrand[];
   units: IUnitOfMeasure[];
   productCodes: Set<string>;
   productNames: Set<string>;
@@ -64,6 +67,7 @@ type TRawRow = {
   description: string;
   categoryLabel: string;
   subCategoryLabel: string;
+  brandLabel: string;
   unitLabel: string;
   sellPrice: string;
   ecommercePrice: string;
@@ -81,9 +85,11 @@ type TImportRow = {
   description: string;
   categoryLabel: string;
   subCategoryLabel: string;
+  brandLabel: string;
   unitLabel: string;
   categoryId?: string;
   subCategoryId?: string;
+  brandId?: string;
   unitOfMeasureId?: string;
   warningQuantity: number;
   // This row's own fields: the sub-product's, or the product's when the
@@ -111,6 +117,7 @@ const COLUMNS = {
   description: ["description", "details"],
   category: ["category", "categoryname"],
   subCategory: ["subcategory", "subcategoryname"],
+  brand: ["brand", "brandname"],
   unit: ["unit", "unitofmeasure", "uom", "unitname"],
   sellPrice: ["sellprice", "price", "sellingprice"],
   ecommercePrice: ["ecommerceprice", "onlineprice", "webprice"],
@@ -126,6 +133,7 @@ const TEMPLATE_HEADERS = [
   "Description",
   "Category",
   "Subcategory",
+  "Brand",
   "Unit",
   "Sell Price",
   "Ecommerce Price",
@@ -184,6 +192,7 @@ const SHARED_FIELDS: [keyof TRawRow, string][] = [
   ["description", "Description"],
   ["categoryLabel", "Category"],
   ["subCategoryLabel", "Subcategory"],
+  ["brandLabel", "Brand"],
   ["unitLabel", "Unit"],
   ["warningQuantity", "Warning quantity"],
 ];
@@ -210,6 +219,7 @@ const buildRows = (
       description: read(row, "description"),
       categoryLabel: read(row, "category"),
       subCategoryLabel: read(row, "subCategory"),
+      brandLabel: read(row, "brand"),
       unitLabel: read(row, "unit"),
       sellPrice: read(row, "sellPrice"),
       ecommercePrice: read(row, "ecommercePrice"),
@@ -257,6 +267,12 @@ const buildRows = (
     if (!main.categoryLabel) productErrors.push("Missing category");
     else if (!category)
       productErrors.push(`Unknown category "${main.categoryLabel}"`);
+
+    const brand = main.brandLabel
+      ? findByNameOrCode(lookups.brands, main.brandLabel)
+      : undefined;
+    if (main.brandLabel && !brand)
+      productErrors.push(`Unknown brand "${main.brandLabel}"`);
 
     let subCategoryId: string | undefined;
     if (main.subCategoryLabel) {
@@ -352,9 +368,11 @@ const buildRows = (
         description: main.description,
         categoryLabel: main.categoryLabel,
         subCategoryLabel: main.subCategoryLabel,
+        brandLabel: main.brandLabel,
         unitLabel: main.unitLabel,
         categoryId: category?.id,
         subCategoryId,
+        brandId: brand?.id,
         unitOfMeasureId: unit?.id,
         warningQuantity:
           warning === null || Number.isNaN(warning) ? 0 : warning,
@@ -384,6 +402,7 @@ const toFormData = (groupRows: TImportRow[]) => {
   formData.append("categoryId", main.categoryId!);
   formData.append("unitOfMeasureId", main.unitOfMeasureId!);
   if (main.subCategoryId) formData.append("subCategoryId", main.subCategoryId);
+  if (main.brandId) formData.append("brandId", main.brandId);
   if (main.generic) formData.append("generic", main.generic);
   if (main.description) formData.append("description", main.description);
   formData.append("warningQuantity", String(main.warningQuantity));
@@ -444,6 +463,7 @@ const downloadTemplate = async () => {
       "Powder-free, box of 100",
       categoryName,
       "",
+      "",
       unitName,
       450,
       500,
@@ -457,6 +477,7 @@ const downloadTemplate = async () => {
       "Universal composite, 4 g syringe",
       categoryName,
       "",
+      "",
       unitName,
       1200,
       1300,
@@ -468,6 +489,7 @@ const downloadTemplate = async () => {
       "Light-cure composite",
       "Universal composite, 4 g syringe",
       categoryName,
+      "",
       "",
       unitName,
       1250,
@@ -499,6 +521,7 @@ const downloadTemplate = async () => {
       "No",
       "Name (or code) of a subcategory of that category.",
     ],
+    ["Brand", "No", "Name of a brand already in the system."],
     [
       "Unit",
       "Yes",
@@ -551,15 +574,18 @@ export default function ImportProductsExcel() {
   };
 
   const loadLookups = async (): Promise<TLookups> => {
-    const [categories, subCategories, units, products] = await Promise.all([
+    const [categories, subCategories, brands, units, products] =
+      await Promise.all([
       getCategories(),
       getSubCategories(),
+      getBrands(),
       getUnitsOfMeasure(),
       getProducts(),
     ]);
     return {
       categories: categories || [],
       subCategories: (subCategories || []) as TSubCategory[],
+      brands: brands || [],
       units: units || [],
       productCodes: new Set(
         (products || [])
@@ -707,7 +733,7 @@ export default function ImportProductsExcel() {
               Name, Category and Unit are required; product codes are generated
               automatically. For a product with sub-products, add one row per
               sub-product with the same Name and the sub-product name in the
-              Subproduct column. Category, subcategory and unit must match
+              Subproduct column. Category, subcategory, brand and unit must match
               names (or codes) already in the system. Download the template
               for an example.
             </DialogDescription>
@@ -792,6 +818,7 @@ export default function ImportProductsExcel() {
                       <th className="p-2">Subproduct</th>
                       <th className="p-2">Category</th>
                       <th className="p-2">Subcategory</th>
+                      <th className="p-2">Brand</th>
                       <th className="p-2">Unit</th>
                       <th className="p-2 text-right">Sell price</th>
                       <th className="p-2 text-right">Ecommerce price</th>
@@ -840,6 +867,9 @@ export default function ImportProductsExcel() {
                           </td>
                           <td className={`p-2 ${repeat}`}>
                             {row.subCategoryLabel || "—"}
+                          </td>
+                          <td className={`p-2 ${repeat}`}>
+                            {row.brandLabel || "—"}
                           </td>
                           <td className={`p-2 ${repeat}`}>
                             {row.unitLabel || "—"}

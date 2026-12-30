@@ -3,7 +3,12 @@ const { subMonths } = require('date-fns');
 
 const ApiError = require('../utils/ApiError');
 const prisma = require('./prisma');
+const { newBatchBarcode } = require('./barcode.service');
 const { runStockTransaction } = require('../utils/stockTransaction');
+const {
+  assertBatchSubProduct,
+  assertBatchSubProductCanChange,
+} = require('../utils/batchSubProduct');
 
 const getProductBatchById = async (batchId) => {
   if (!batchId) {
@@ -266,24 +271,14 @@ const createProductBatchWithAdditionalPrices = async (productBatchBody) => {
     throw new ApiError(httpStatus.BAD_REQUEST, 'Product does not exist');
   }
 
-  if (subProductId) {
-    const subProduct = await prisma.subProduct.findFirst({
-      where: { id: subProductId, productId },
-      select: { id: true },
-    });
-    if (!subProduct) {
-      throw new ApiError(
-        httpStatus.BAD_REQUEST,
-        'Sub-product does not belong to this product',
-      );
-    }
-  }
+  await assertBatchSubProduct(productId, subProductId);
 
   const productBatch = await prisma.productBatch.create({
     data: {
       productId,
       subProductId: subProductId || null,
       batchNumber,
+      barcode: await newBatchBarcode(),
       expiryDate: parseExpiryDate(expiryDate),
       price: parseBatchPrice(price),
       storeId: storeId || null,
@@ -293,8 +288,8 @@ const createProductBatchWithAdditionalPrices = async (productBatchBody) => {
   return productBatch;
 };
 
-// Only descriptive fields can be edited. Stock, product, sub-product and
-// store are owned by the stock movements (ledger) and are ignored here.
+// Only descriptive fields and the sub-product can be edited. Stock, product
+// and store are owned by the stock movements (ledger) and are ignored here.
 const updateProductBatchWithAdditionalPrices = async (batchId, updateBody) => {
   // Check if product batch exists
   const existingBatch = await prisma.productBatch.findUnique({
@@ -327,6 +322,13 @@ const updateProductBatchWithAdditionalPrices = async (batchId, updateBody) => {
   const price = parseBatchPrice(body.price);
   if (price !== undefined) {
     data.price = price;
+  }
+
+  const subProductId = body.subProductId || existingBatch.subProductId;
+  if (!subProductId || subProductId !== existingBatch.subProductId) {
+    await assertBatchSubProduct(existingBatch.productId, subProductId);
+    await assertBatchSubProductCanChange(batchId, existingBatch.subProductId);
+    data.subProductId = subProductId;
   }
 
   const updatedBatch = await prisma.productBatch.update({

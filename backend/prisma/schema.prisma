@@ -26,6 +26,8 @@ model User {
   roleId      String      @db.Char(36)
   role        Role        @relation(fields: [roleId], references: [id])
   status      Status      @default(Active) 
+  // How many months back the user may see their own sales
+  salesHistoryMonths Int  @default(4)
    // ✅ A user can be assigned to many shops
   shops       Shop[]   @relation("UserShops")
 
@@ -325,6 +327,20 @@ model Supplier {
 }
 
 
+// Product brands; the e-commerce sync copies them to the online shop
+model Brand {
+  id        String    @id @default(uuid()) @map("_id") @db.Char(36)
+  name      String    @unique
+  logo      String?
+  isActive  Boolean   @default(true)
+  products  Product[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@map("brands")
+}
+
 model Category {
   id            String            @id @default(uuid()) @map("_id") @db.Char(36)
   name          String
@@ -375,6 +391,9 @@ model Product {
 
   subCategoryId String?
   subCategory   SubCategory?   @relation(fields: [subCategoryId], references: [id])
+
+  brandId       String?        @db.Char(36)
+  brand         Brand?         @relation(fields: [brandId], references: [id])
   sellPrice       Decimal?        @db.Decimal(14, 2)
   // Price shown and charged in the e-commerce shop (null = not set yet)
   ecommercePrice  Decimal?        @map("ecommerce_price") @db.Decimal(14, 2)
@@ -487,6 +506,8 @@ model AdditionalPrice {
 model ProductBatch {
   id              String          @id @default(uuid()) @map("_id") @db.Char(36)
   batchNumber     String             @unique 
+  // Printed on the batch's labels and scanned when packing (always generated)
+  barcode         String?            @unique @db.VarChar(64)
   expiryDate      DateTime?
     productId       String       @db.Char(36)
   subProductId    String?      @db.Char(36)
@@ -527,6 +548,9 @@ model Purchase {
   supplier       Supplier         @relation(fields: [supplierId], references: [id])
   storeId        String           @db.Char(36)
   store          Store            @relation(fields: [storeId], references: [id])
+
+  // Imported or bought locally; empty on purchases made before this existed
+  category       PurchaseCategory?
 
   // Goods receipt: PENDING until staff receive it (stock booked in) or reject it
   status         PurchaseStatus         @default(PENDING)
@@ -585,6 +609,11 @@ model PurchaseItem {
   @@unique([purchaseId, batchId]) // one line per product / sub-product / batch
   @@map("purchase_items")
 }
+enum PurchaseCategory {
+  IMPORT
+  LOCAL
+}
+
 enum PurchaseStatus {
   PENDING
   RECEIVED
@@ -675,6 +704,8 @@ model TransferItem {
   unitOfMeasure   UnitOfMeasure @relation(fields: [unitOfMeasureId], references: [id])
 
   quantity      Int
+  // Position of the line on the transfer as entered (0-based)
+  lineNo        Int      @default(0)
 
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
@@ -753,6 +784,8 @@ model StockCorrectionItem {
   unitOfMeasure   UnitOfMeasure @relation(fields: [unitOfMeasureId], references: [id])
 
   quantity       Int            // Allow both positive and negative values
+  // Position of the line on the correction as entered (0-based)
+  lineNo         Int      @default(0)
 
 
   createdAt      DateTime @default(now()) @map("created_at")

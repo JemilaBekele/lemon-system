@@ -3,21 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import JsBarcode from 'jsbarcode';
 import { toast } from 'sonner';
-import { Pencil, Printer, RefreshCw, Search } from 'lucide-react';
+import { Printer, Search } from 'lucide-react';
+import Link from 'next/link';
+import { formatExpiry } from '@/lib/packScan';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@/components/ui/dialog';
-import {
   getBarcodeLabelItems,
-  setItemBarcode,
   type BarcodeLabelItem
 } from '@/service/barcode';
 
@@ -30,8 +23,10 @@ const LABEL_SIZES = [
 ] as const;
 
 const PAGE_SIZE = 50;
+// A purchase is listed whole, so all its labels print in one go
+const PURCHASE_PAGE_SIZE = 200;
 
-const keyOf = (item: BarcodeLabelItem) => `${item.kind}:${item.id}`;
+const clampCopies = (n: number) => Math.max(1, Math.min(500, n || 1));
 
 const isEan13 = (code: string) => /^\d{13}$/.test(code);
 
@@ -74,7 +69,12 @@ function BarcodePreview({ code }: { code: string }) {
   return <div ref={ref} className='[&_svg]:h-12 [&_svg]:w-auto' />;
 }
 
-export default function BarcodeLabelsPage() {
+export default function BarcodeLabelsPage({
+  purchaseId
+}: {
+  /** Only the batches of this purchase, one label per unit received */
+  purchaseId?: string;
+}) {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
@@ -85,45 +85,62 @@ export default function BarcodeLabelsPage() {
   const [copies, setCopies] = useState<Record<string, number>>({});
   const [chosen, setChosen] = useState<Record<string, BarcodeLabelItem>>({});
   const [sizeId, setSizeId] = useState<string>('50x30');
-  const [editing, setEditing] = useState<BarcodeLabelItem | null>(null);
-  const [newCode, setNewCode] = useState('');
-  const [saving, setSaving] = useState(false);
+  const [invoiceNo, setInvoiceNo] = useState<string | null>(null);
+
+  // Batches of the purchase already ticked once: a reload must not re-tick them
+  const prefilled = useRef(new Set<string>());
+  const pageSize = purchaseId ? PURCHASE_PAGE_SIZE : PAGE_SIZE;
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await getBarcodeLabelItems({ search: query, page, limit: PAGE_SIZE });
+      const res = await getBarcodeLabelItems({ search: query, purchaseId, page, limit: pageSize });
       setItems(res.items);
       setTotal(res.total);
+      setInvoiceNo(res.invoiceNo);
+      // A purchase opens ready to print: every batch, one label per unit
+      if (purchaseId && !query) {
+        const fresh = res.items.filter((i) => !prefilled.current.has(i.id));
+        fresh.forEach((i) => prefilled.current.add(i.id));
+        const units = Object.fromEntries(
+          fresh.map((i) => [i.id, clampCopies(i.quantity)])
+        );
+        setChosen((prev) => ({
+          ...prev,
+          ...Object.fromEntries(fresh.map((i) => [i.id, i]))
+        }));
+        setCopies((prev) => ({ ...units, ...prev }));
+      }
     } catch {
-      toast.error('Could not load products');
+      toast.error('Could not load the batches');
     } finally {
       setLoading(false);
     }
-  }, [query, page]);
+  }, [query, page, purchaseId, pageSize]);
 
   useEffect(() => {
     load();
   }, [load]);
 
   const toggle = (item: BarcodeLabelItem, on: boolean) => {
-    const key = keyOf(item);
+    const key = item.id;
     setChosen((prev) => {
       const next = { ...prev };
       if (on) next[key] = item;
       else delete next[key];
       return next;
     });
-    if (on && !copies[key]) setCopies((prev) => ({ ...prev, [key]: 1 }));
+    if (on && !copies[key])
+      setCopies((prev) => ({ ...prev, [key]: clampCopies(item.quantity) }));
   };
 
   const selected = useMemo(() => Object.values(chosen), [chosen]);
-  const labelCount = selected.reduce((n, item) => n + (copies[keyOf(item)] || 1), 0);
-  const allOnPage = items.length > 0 && items.every((i) => chosen[keyOf(i)]);
+  const labelCount = selected.reduce((n, item) => n + (copies[item.id] || 1), 0);
+  const allOnPage = items.length > 0 && items.every((i) => chosen[i.id]);
 
   const print = () => {
     const size = LABEL_SIZES.find((s) => s.id === sizeId) ?? LABEL_SIZES[0];
-    const printable = selected.filter((item) => item.barcode);
+    const printable = selected;
     if (printable.length === 0) {
       toast.error('Choose at least one item');
       return;
@@ -131,13 +148,14 @@ export default function BarcodeLabelsPage() {
     const barHeight = size.h >= 40 ? 60 : size.h >= 30 ? 42 : 34;
     const labels = printable
       .flatMap((item) => {
-        const svg = barcodeSvg(item.barcode as string, { height: barHeight, fontSize: 14 });
+        const svg = barcodeSvg(item.barcode, { height: barHeight, fontSize: 14 });
         const html = `<div class="label">
             <div class="name">${escapeHtml(item.name)}</div>
             ${item.variantName ? `<div class="variant">${escapeHtml(item.variantName)}</div>` : ''}
+            <div class="batch">Batch ${escapeHtml(item.batchNumber)} · ${item.expiryDate ? `Exp ${formatExpiry(item.expiryDate)}` : 'No expiry'}</div>
             <div class="code">${svg}</div>
           </div>`;
-        return Array(Math.max(1, copies[keyOf(item)] || 1)).fill(html);
+        return Array(Math.max(1, copies[item.id] || 1)).fill(html);
       })
       .join('');
 
@@ -152,6 +170,8 @@ export default function BarcodeLabelsPage() {
         .name { font-size: 8pt; font-weight: 700; line-height: 1.15; text-align: center;
           max-height: 2.3em; overflow: hidden; width: 100%; }
         .variant { font-size: 8pt; font-weight: 700; text-align: center; margin-top: 0.3mm; }
+        .batch { font-size: 7pt; text-align: center; margin-top: 0.3mm; width: 100%;
+          white-space: nowrap; overflow: hidden; }
         .code { margin-top: 0.8mm; width: 100%; display: flex; justify-content: center; flex: 1; min-height: 0; }
         .code svg { max-width: 100%; height: 100%; }
       </style></head><body>${labels}</body></html>`;
@@ -179,29 +199,7 @@ export default function BarcodeLabelsPage() {
     }, 250);
   };
 
-  const saveBarcode = async (code: string | null) => {
-    if (!editing) return;
-    setSaving(true);
-    try {
-      const updated = await setItemBarcode(editing.kind, editing.id, code);
-      toast.success(code ? 'Factory barcode saved' : 'New barcode generated');
-      const apply = (i: BarcodeLabelItem) =>
-        keyOf(i) === keyOf(editing) ? { ...i, barcode: updated.barcode } : i;
-      setItems((prev) => prev.map(apply));
-      setChosen((prev) =>
-        prev[keyOf(editing)] ? { ...prev, [keyOf(editing)]: apply(prev[keyOf(editing)]) } : prev
-      );
-      setEditing(null);
-    } catch (error) {
-      const message = (error as { response?: { data?: { message?: string } } })?.response
-        ?.data?.message;
-      toast.error(message || 'Could not save the barcode');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const pages = Math.max(1, Math.ceil(total / pageSize));
 
   return (
     <div className='space-y-4'>
@@ -220,7 +218,7 @@ export default function BarcodeLabelsPage() {
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder='Search by name, code or barcode (or scan one)'
+              placeholder='Search by name, code, batch number or barcode (or scan one)'
               className='pl-8'
             />
           </div>
@@ -249,10 +247,19 @@ export default function BarcodeLabelsPage() {
       </div>
 
       <p className='text-muted-foreground text-sm'>
-        Every product and variant has a barcode. Tick the items, set how many labels each
-        needs (one per box), and print on the label printer. If a box already has a factory
-        barcode, use <strong>Edit</strong> and scan it, so you don&apos;t need a label.
+        Every batch has its own barcode, and packing only accepts batch labels. Tick
+        the batches, set how many labels each needs (one per box), and print on the label
+        printer. The number starts at {purchaseId ? 'what was received' : 'what is in stock now'}.
       </p>
+
+      {purchaseId && (
+        <p className='text-sm font-medium'>
+          Purchase {invoiceNo ?? ''} ·{' '}
+          <Link href='/dashboard/BarcodeLabels' className='text-primary underline'>
+            Show all batches in stock
+          </Link>
+        </p>
+      )}
 
       {/* Items */}
       <div className='overflow-x-auto rounded-lg border'>
@@ -266,28 +273,29 @@ export default function BarcodeLabelsPage() {
                 />
               </th>
               <th className='p-3'>Product</th>
-              <th className='p-3'>Code</th>
+              <th className='p-3'>Batch</th>
+              <th className='p-3'>Expiry</th>
+              <th className='p-3'>{purchaseId ? 'Received' : 'In stock'}</th>
               <th className='p-3'>Barcode</th>
               <th className='w-28 p-3'>Labels</th>
-              <th className='w-20 p-3' />
             </tr>
           </thead>
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={6} className='text-muted-foreground p-6 text-center'>
+                <td colSpan={7} className='text-muted-foreground p-6 text-center'>
                   Loading…
                 </td>
               </tr>
             ) : items.length === 0 ? (
               <tr>
-                <td colSpan={6} className='text-muted-foreground p-6 text-center'>
-                  No products found.
+                <td colSpan={7} className='text-muted-foreground p-6 text-center'>
+                  No batches found.
                 </td>
               </tr>
             ) : (
               items.map((item) => {
-                const key = keyOf(item);
+                const key = item.id;
                 const on = !!chosen[key];
                 return (
                   <tr key={key} className='border-t'>
@@ -296,17 +304,15 @@ export default function BarcodeLabelsPage() {
                     </td>
                     <td className='p-3'>
                       <p className='font-semibold'>{item.name}</p>
-                      {item.variantName && (
-                        <p className='text-muted-foreground text-xs'>{item.variantName}</p>
-                      )}
+                      <p className='text-muted-foreground text-xs'>
+                        {[item.variantName, item.code].filter(Boolean).join(' · ')}
+                      </p>
                     </td>
-                    <td className='text-muted-foreground p-3 font-mono text-xs'>{item.code}</td>
+                    <td className='p-3'>{item.batchNumber}</td>
+                    <td className='p-3 whitespace-nowrap'>{formatExpiry(item.expiryDate)}</td>
+                    <td className='p-3'>{item.quantity}</td>
                     <td className='p-3'>
-                      {item.barcode ? (
-                        <BarcodePreview code={item.barcode} />
-                      ) : (
-                        <span className='text-red-600'>None</span>
-                      )}
+                      <BarcodePreview code={item.barcode} />
                     </td>
                     <td className='p-3'>
                       <Input
@@ -323,18 +329,6 @@ export default function BarcodeLabelsPage() {
                         className='h-8 w-20'
                       />
                     </td>
-                    <td className='p-3'>
-                      <Button
-                        variant='ghost'
-                        size='sm'
-                        onClick={() => {
-                          setEditing(item);
-                          setNewCode('');
-                        }}
-                      >
-                        <Pencil className='mr-1 h-3.5 w-3.5' /> Edit
-                      </Button>
-                    </td>
                   </tr>
                 );
               })
@@ -346,7 +340,7 @@ export default function BarcodeLabelsPage() {
       {pages > 1 && (
         <div className='flex items-center justify-between text-sm'>
           <span className='text-muted-foreground'>
-            Page {page} of {pages} · {total} products
+            Page {page} of {pages} · {total} batches
           </span>
           <div className='flex gap-2'>
             <Button
@@ -368,45 +362,6 @@ export default function BarcodeLabelsPage() {
           </div>
         </div>
       )}
-
-      {/* Edit barcode */}
-      <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              Barcode: {editing?.name}
-              {editing?.variantName ? ` (${editing.variantName})` : ''}
-            </DialogTitle>
-            <DialogDescription>
-              Current barcode <span className='font-mono'>{editing?.barcode || 'none'}</span>.
-              Scan the factory barcode on the box to use it instead, or generate a new one.
-              Labels printed with the old barcode stop working.
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (newCode.trim()) saveBarcode(newCode.trim());
-            }}
-          >
-            <Input
-              autoFocus
-              value={newCode}
-              onChange={(e) => setNewCode(e.target.value)}
-              placeholder='Scan or type the factory barcode'
-              className='font-mono'
-            />
-          </form>
-          <DialogFooter className='gap-2 sm:justify-between'>
-            <Button variant='outline' disabled={saving} onClick={() => saveBarcode(null)}>
-              <RefreshCw className='mr-2 h-4 w-4' /> Generate new
-            </Button>
-            <Button disabled={saving || !newCode.trim()} onClick={() => saveBarcode(newCode.trim())}>
-              Save factory barcode
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

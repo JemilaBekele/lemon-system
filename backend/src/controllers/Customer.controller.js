@@ -1,6 +1,6 @@
 const httpStatus = require('http-status');
 const catchAsync = require('../utils/catchAsync');
-const { customerService } = require('../services');
+const { customerService, customerHistoryService } = require('../services');
 const ApiError = require('../utils/ApiError');
 
 // Customer Controllers
@@ -23,6 +23,14 @@ const getCustomer = catchAsync(async (req, res) => {
     success: true,
     customer,
   });
+});
+
+const getCustomerHistory = catchAsync(async (req, res) => {
+  const history = await customerHistoryService.getCustomerHistory(
+    req.params.id,
+    { page: req.query.page, limit: req.query.limit },
+  );
+  res.status(httpStatus.OK).send({ success: true, ...history });
 });
 
 const getCustomers = catchAsync(async (req, res) => {
@@ -119,6 +127,7 @@ module.exports = {
   // Customer exports
   createCustomer,
   getCustomer,
+  getCustomerHistory,
   getCustomers,
   updateCustomer,
   deleteCustomer,

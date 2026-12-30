@@ -24,6 +24,14 @@ router.get(
   customerSupplierController.getCustomer,
 );
 
+// A customer's buying history: totals, most bought products and orders
+router.get(
+  '/api/customers/:id/history',
+  auth,
+  checkPermission('VIEW_ALL_CUSTOMERS'),
+  customerSupplierController.getCustomerHistory,
+);
+
 // Get all customers
 router.get(
   '/api/customers',

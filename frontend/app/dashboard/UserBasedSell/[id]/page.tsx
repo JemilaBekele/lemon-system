@@ -1,6 +1,6 @@
 import FormCardSkeleton from '@/components/form-card-skeleton';
 import PageContainer from '@/components/layout/page-container';
-import UserSalesViewPage from '@/features/Shop/userbased/view-page';
+import EditOrder from '@/features/Shop/edit-order';
 import { Suspense } from 'react';
 
 export const metadata = {
@@ -15,7 +15,11 @@ export default async function Page(props: PageProps) {
     <PageContainer scrollable>
       <div className='flex-1 space-y-4'>
         <Suspense fallback={<FormCardSkeleton />}>
-          <UserSalesViewPage sellId={params.id} />
+          <EditOrder
+            key={params.id}
+            sellId={params.id}
+            returnUrl='/dashboard/UserBasedSell'
+          />
         </Suspense>
       </div>
     </PageContainer>

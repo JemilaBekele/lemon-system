@@ -1,5 +1,9 @@
 const httpStatus = require('http-status');
 const prisma = require('./prisma');
+const {
+  PRICE_CORRECTIONS,
+  applyCorrections,
+} = require('../utils/purchaseTotals');
 const ApiError = require('../utils/ApiError');
 
 // Sync state for the Peachtree Sync desktop app (peachtree-sync/ in the repo,
@@ -180,9 +184,11 @@ const getPending = async ({ since, limit = 500 } = {}) => {
           items: {
             select: {
               ...lineSelect,
+              batchId: true,
               batch: { select: { batchNumber: true, expiryDate: true } },
             },
           },
+          StockCorrection: PRICE_CORRECTIONS,
         },
       }),
       // Payments can only be applied to purchases already in Peachtree
@@ -214,9 +220,38 @@ const getPending = async ({ since, limit = 500 } = {}) => {
   const saleCredits = reversedRaw
     .filter((s) => !isDone(creditLinks.get(s.id)))
     .slice(0, take);
+  // Send what was really bought: lines after the approved corrections, so they
+  // add up to grandTotal. A purchase corrected down to nothing is not sent.
   const purchases = purchasesRaw
     .filter((p) => !isDone(purchaseLinks.get(p.id)))
+    .map((p) => ({
+      ...p,
+      items: applyCorrections(p.items, p.StockCorrection)
+        .filter((i) => i.correctedQuantity > 0)
+        .map((i) => ({
+          ...i,
+          quantity: i.correctedQuantity,
+          totalPrice: i.correctedTotal,
+        })),
+    }))
+    .filter((p) => p.items.length > 0)
     .slice(0, take);
+
+  // Already in Peachtree with another total: it can't be changed from here
+  purchasesRaw.forEach((p) => {
+    const link = purchaseLinks.get(p.id);
+    if (!isDone(link) || link.status === 'SKIPPED') return;
+    if (link.amount === null || link.amount === undefined) return;
+    if (round2(link.amount) !== round2(p.grandTotal)) {
+      warnings.push(
+        `Purchase ${p.invoiceNo}: total is now ${round2(
+          p.grandTotal,
+        )} but ${round2(
+          link.amount,
+        )} was sent. Correct it in Peachtree by hand.`,
+      );
+    }
+  });
 
   // Payment = increase of amountPaid since the payments already sent
   const purchasePayments = [];

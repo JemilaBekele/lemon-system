@@ -5,6 +5,7 @@ import { DataTableColumnHeader } from '@/components/ui/table/data-table-column-h
 import { PurchaseCellAction } from './cell-action';
 import {
   IPurchase,
+  purchaseCategoryLabel,
   PURCHASE_PAYMENT_STATUS_LABELS,
   PURCHASE_STATUS_LABELS,
   PurchasePaymentStatus,
@@ -43,6 +44,21 @@ export const purchaseColumns: ColumnDef<IPurchase>[] = [
     cell: ({ cell }) => (
       <div>{cell.getValue<IPurchase['store']>()?.name || '-'}</div>
     ),
+    enableColumnFilter: true
+  },
+  {
+    accessorKey: 'category',
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} title='Category' />
+    ),
+    cell: ({ row }) =>
+      row.original.category ? (
+        <Badge variant='outline'>
+          {purchaseCategoryLabel(row.original.category)}
+        </Badge>
+      ) : (
+        <div>-</div>
+      ),
     enableColumnFilter: true
   },
   {

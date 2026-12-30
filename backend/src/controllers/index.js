@@ -5,6 +5,7 @@ module.exports.permissionController = require('./permission.controller');
 // inventory
 // finance
 module.exports.categoryController = require('./Category.controller');
+module.exports.brandController = require('./Brand.controller');
 module.exports.companyController = require('./company.controller');
 module.exports.documentController = require('./document.controller');
 module.exports.branchController = require('./Branch.controller');

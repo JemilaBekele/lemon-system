@@ -109,6 +109,7 @@ export const getAllSellsuserBased = async ({
   filteredCount: number;
   totalCount: number;
   statusCounts: Record<string, number>;
+  historyMonths?: number;
   success?: boolean;
 }> => {
   const query = new URLSearchParams({
@@ -122,12 +123,15 @@ export const getAllSellsuserBased = async ({
   if (status && status !== 'all') query.append('status', status);
 
   const url = `/sells/user/based/web?${query}`;
-  const response = await axiosInstance.get<SellsResponse>(url);
+  const response = await axiosInstance.get<
+    SellsResponse & { historyMonths?: number }
+  >(url);
   return {
     data: response.data.sells,
     filteredCount: response.data.count ?? response.data.sells.length,
     totalCount: response.data.totalCount ?? response.data.count ?? 0,
     statusCounts: response.data.statusCounts ?? {},
+    historyMonths: response.data.historyMonths,
     success: response.data.success
   };
 };
@@ -311,7 +315,7 @@ export interface DeliveryData {
 export interface DeliveryItem {
   itemId: string;
   batches: BatchAssignment[];
-  // Online orders: the barcode of every unit scanned while packing
+  // The batch barcode of every unit scanned while packing
   scannedCodes?: string[];
 }
 

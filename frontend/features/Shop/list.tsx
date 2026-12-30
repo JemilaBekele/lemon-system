@@ -28,7 +28,7 @@ import { ICustomer } from '@/models/customer';
 import { getCustomer } from '@/service/customer';
 import { IShop } from '@/models/shop';
 import { getShopsBasedOnUser } from '@/service/shop';
-import { createSell } from '@/service/Sell';
+import { createSell, updateSell } from '@/service/Sell';
 import CreateCustomerModal from './customer';
 import {
   Table,
@@ -150,6 +150,14 @@ interface ProductSearchProps {
   initialSearchTerm?: string;
   initialCategoryName?: string;
   initialSubCategoryName?: string;
+  /** Edit this sale instead of creating a new one */
+  edit?: SaleEdit;
+}
+
+export interface SaleEdit {
+  sell: ISell;
+  cartItems: CartItem[];
+  returnUrl: string; // where to go after saving or cancelling
 }
 
 interface SearchFilters {
@@ -158,12 +166,14 @@ interface SearchFilters {
   productName: string;
 }
 
-interface CartItem extends ISellItem {
+export interface CartItem extends ISellItem {
   product: IProduct;
   shop: IShop;
   selectedPrice: number;
   availableQuantity: number;
   subProduct?: ISubProduct;
+  /** Saved without a sub-product although its product has some */
+  needsOption?: boolean;
 }
 
 // Shop stock interface based on getProductByShops response
@@ -203,17 +213,23 @@ const SubProductModal = ({ product, isOpen, onClose, onSelectSubProduct }: SubPr
     setSelectedSubProduct(subProduct);
   };
 
+  // Forget the choice, so it is never carried over to the next product
+  const handleClose = () => {
+    setSelectedSubProduct(null);
+    onClose();
+  };
+
   const handleConfirm = () => {
     if (selectedSubProduct && product) {
       onSelectSubProduct(product, selectedSubProduct);
-      onClose();
+      handleClose();
     }
   };
 
   const handleDoubleClick = (subProduct: ISubProduct) => {
     if (product) {
       onSelectSubProduct(product, subProduct);
-      onClose();
+      handleClose();
     }
   };
 
@@ -247,7 +263,7 @@ const SubProductModal = ({ product, isOpen, onClose, onSelectSubProduct }: SubPr
     title={`Select ${product.name} Option`}
     description="Choose a specific variant of this product"
     isOpen={isOpen}
-    onClose={onClose}
+    onClose={handleClose}
     size="xl"
     className="max-w-5xl"
   >
@@ -369,7 +385,7 @@ const SubProductModal = ({ product, isOpen, onClose, onSelectSubProduct }: SubPr
 
     {/* ACTIONS */}
     <div className="flex justify-end gap-2 border-t p-4">
-      <Button variant="outline" onClick={onClose}>
+      <Button variant="outline" onClick={handleClose}>
         Cancel
       </Button>
       <Button
@@ -529,6 +545,8 @@ interface ShopBatchModalProps {
   isOpen: boolean;
   onClose: () => void;
   onAddToCart: (item: CartItem) => void;
+  /** Sale being edited: its own quantities do not count as taken */
+  editSellId?: string;
 }
 
 const ShopBatchModal = ({
@@ -536,7 +554,8 @@ const ShopBatchModal = ({
   subProduct,
   isOpen,
   onClose,
-  onAddToCart
+  onAddToCart,
+  editSellId
 }: ShopBatchModalProps) => {
   const [shops, setShops] = useState<IShop[]>([]);
   const [selectedShop, setSelectedShop] = useState<IShop | null>(null);
@@ -595,7 +614,8 @@ const ShopBatchModal = ({
         // Pass subProductId if available
         const availabilityData = await getProductByShops(
           product.id, 
-          subProduct?.id // 👈 Pass subProductId when available
+          subProduct?.id, // 👈 Pass subProductId when available
+          editSellId
         );
         
         setShopAvailability(availabilityData);
@@ -621,7 +641,7 @@ const ShopBatchModal = ({
     if (isOpen && product && shops.length > 0) {
       fetchShopAvailability();
     }
-  }, [isOpen, product, shops, subProduct]);
+  }, [isOpen, product, shops, subProduct, editSellId]);
 
   const getAvailableStockForSelectedShop = (): number => {
     if (!selectedShop || !shopAvailability) return 0;
@@ -1075,29 +1095,47 @@ const ShopBatchModal = ({
 interface CartProps {
   items: CartItem[];
   onUpdateQuantity: (id: string, quantity: number) => void;
+  onUpdatePrice: (id: string, unitPrice: number) => void;
   onRemoveItem: (id: string) => void;
+  onChooseOption: (item: CartItem) => void;
   onCreateOrder: (orderData: Partial<ISell>) => Promise<void>;
   onResetCart: () => void;
+  edit?: SaleEdit;
 }
+
+const toDateInput = (date?: string) =>
+  date ? new Date(date).toISOString().split('T')[0] : '';
 
 const Cart = ({
   items,
   onUpdateQuantity,
+  onUpdatePrice,
   onRemoveItem,
+  onChooseOption,
   onCreateOrder,
-  onResetCart
+  onResetCart,
+  edit
 }: CartProps) => {
+  const router = useRouter();
+  const editSell = edit?.sell;
   const [customers, setCustomers] = useState<ICustomer[]>([]);
-  const [selectedCustomer, setSelectedCustomer] = useState<string>('');
-  const [discount, setDiscount] = useState<number>(0);
-  const [notes, setNotes] = useState<string>('');
+  const [selectedCustomer, setSelectedCustomer] = useState<string>(
+    editSell?.customerId || ''
+  );
+  const [discount, setDiscount] = useState<number>(editSell?.discount || 0);
+  const [notes, setNotes] = useState<string>(editSell?.notes || '');
+  // Only when editing: a new sale is dated now and has no VAT field
+  const [vat, setVat] = useState<number>(editSell?.vat || 0);
+  const originalSaleDate = toDateInput(editSell?.saleDate);
+  const [saleDate, setSaleDate] = useState<string>(originalSaleDate);
   const [loading, setLoading] = useState(false);
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
   const [isOrderConfirmModalOpen, setIsOrderConfirmModalOpen] = useState(false);
   const [customerError, setCustomerError] = useState<string>('');
 
   const validateForm = () => {
-    if (!selectedCustomer) {
+    // A sale saved without a customer can still be edited
+    if (!selectedCustomer && !(editSell && !editSell.customerId)) {
       setCustomerError('Customer selection is required');
       return false;
     }
@@ -1130,7 +1168,7 @@ const Cart = ({
   };
 
   const subtotal = items.reduce((sum, item) => sum + item.totalPrice, 0);
-  const grandTotal = subtotal - discount;
+  const grandTotal = subtotal - discount + vat;
 
   const handleCreateOrder = async () => {
     if (!validateForm()) {
@@ -1165,6 +1203,30 @@ const Cart = ({
       items: sellItems
     };
 
+    if (editSell) {
+      setLoading(true);
+      try {
+        await onCreateOrder({
+          customerId: selectedCustomer || undefined,
+          discount,
+          vat,
+          notes,
+          // Unchanged: leave it out, so the sale keeps its time of day
+          saleDate:
+            saleDate && saleDate !== originalSaleDate ? saleDate : undefined,
+          items: sellItems
+        });
+        toast.success('Order updated successfully!');
+        router.push(edit.returnUrl);
+      } catch (error: any) {
+        toast.error(
+          error?.response?.data?.message || 'Failed to update order'
+        );
+        setLoading(false);
+      }
+      return;
+    }
+
     setLoading(true);
     try {
       await onCreateOrder(orderData);
@@ -1174,8 +1236,8 @@ const Cart = ({
       onResetCart();
       setIsOrderConfirmModalOpen(false);
       toast.success('Order created successfully!');
-    } catch  {
-      toast.error('Failed to create order');
+    } catch (error: any) {
+      toast.error(error?.response?.data?.message || 'Failed to create order');
     } finally {
       setLoading(false);
     }
@@ -1183,22 +1245,35 @@ const Cart = ({
 
   const handleConfirmOrder = () => {
     if (items.length === 0) return;
+    const incomplete = items.find((item) => item.needsOption);
+    if (incomplete) {
+      toast.error(`Choose an option for ${incomplete.product.name} first`);
+      return;
+    }
     setIsOrderConfirmModalOpen(true);
   };
 
-  const selectedCustomerDetails = customers.find(
+  // The edited sale's customer is always in the list, also while it loads
+  const allCustomers = useMemo(() => {
+    const own = editSell?.customer;
+    return own && !customers.some((c) => c.id === own.id)
+      ? [own, ...customers]
+      : customers;
+  }, [customers, editSell]);
+
+  const selectedCustomerDetails = allCustomers.find(
     (c) => c.id === selectedCustomer
   );
 
   const customerOptions = useMemo(() => {
-    return customers
+    return allCustomers
       .filter(customer => customer.id && customer.name)
       .map((customer) => ({
         value: customer.id!,
         label: `${customer.name || ''} ${customer.companyName || ''} ${customer.phone1 || ''} ${customer.phone2 || ''}`,
         data: customer,
       }));
-  }, [customers]);
+  }, [allCustomers]);
 
   const handleCustomerSelect = (selectedOption: any) => {
     if (selectedOption) {
@@ -1215,7 +1290,9 @@ const Cart = ({
     <>
       <Card className='mx-auto w-full max-w-[100vw] sm:max-w-4xl lg:max-w-5xl'>
         <CardHeader className='py-3 sm:py-4'>
-          <h2 className='text-lg font-bold sm:text-xl'>Order Summary</h2>
+          <h2 className='text-lg font-bold sm:text-xl'>
+            {editSell ? `Edit Order ${editSell.invoiceNo}` : 'Order Summary'}
+          </h2>
         </CardHeader>
         <CardContent className='space-y-3 px-2 sm:space-y-4 sm:px-4'>
           {/* Customer Selection */}
@@ -1398,7 +1475,6 @@ const Cart = ({
                   <TableRow>
                     <TableHead className='w-10'>No</TableHead>
                     <TableHead>Product</TableHead>
-                    <TableHead>Option</TableHead>
                     <TableHead>Shop</TableHead>
                     <TableHead>Price</TableHead>
                     <TableHead>Quantity</TableHead>
@@ -1410,22 +1486,24 @@ const Cart = ({
                   {items.map((item, index) => (
                     <TableRow key={item.id}>
                       <TableCell className='font-medium'>{index + 1}</TableCell>
-                      <TableCell>
+                      <TableCell className='whitespace-normal'>
                         <div>
                           <div className='font-medium'>{item.product.name}</div>
-                        
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        {item.subProduct ? (
-                          <div className='flex items-center space-x-2'>
-                          
+                          {item.subProduct && (
+                            <div className='text-muted-foreground text-xs'>
                               {item.subProduct.name}
-                           
-                          </div>
-                        ) : (
-                          <span className='text-xs text-gray-400'>-</span>
-                        )}
+                            </div>
+                          )}
+                          {item.needsOption && (
+                            <button
+                              type='button'
+                              onClick={() => onChooseOption(item)}
+                              className='text-destructive text-left text-xs font-medium underline'
+                            >
+                              Choose option (required)
+                            </button>
+                          )}
+                        </div>
                       </TableCell>
                       <TableCell>
                         <div className='text-xs sm:text-sm'>
@@ -1433,7 +1511,23 @@ const Cart = ({
                           
                         </div>
                       </TableCell>
-                      <TableCell>{formatPrice(item.unitPrice)}</TableCell>
+                      <TableCell>
+                        {editSell ? (
+                          <Input
+                            type='number'
+                            min='0'
+                            step='0.01'
+                            aria-label={`Unit price of ${item.product.name}`}
+                            value={item.unitPrice || ''}
+                            onChange={(e) =>
+                              onUpdatePrice(item.id, Number(e.target.value))
+                            }
+                            className='w-20 px-2 text-sm'
+                          />
+                        ) : (
+                          formatPrice(item.unitPrice)
+                        )}
+                      </TableCell>
                       <TableCell>
                         <Input
                           type='number'
@@ -1443,7 +1537,11 @@ const Cart = ({
                           onChange={(e) =>
                             onUpdateQuantity(item.id, Number(e.target.value))
                           }
-                          className='w-16 text-sm sm:w-20 sm:text-base'
+                          className={
+                            editSell
+                              ? 'w-16 px-2 text-sm'
+                              : 'w-16 text-sm sm:w-20 sm:text-base'
+                          }
                         />
                       </TableCell>
                       <TableCell className='text-right'>
@@ -1484,6 +1582,36 @@ const Cart = ({
                   className='w-full text-sm sm:w-24 sm:text-base'
                 />
               </div>
+              {editSell && (
+                <>
+                  <div className='flex flex-col items-start gap-2 text-sm sm:flex-row sm:items-center sm:justify-between sm:text-base'>
+                    <Label htmlFor='vat' className='text-sm font-normal sm:text-base'>
+                      VAT:
+                    </Label>
+                    <Input
+                      id='vat'
+                      type='number'
+                      min='0'
+                      step='0.01'
+                      value={vat}
+                      onChange={(e) => setVat(Number(e.target.value))}
+                      className='w-full text-sm sm:w-24 sm:text-base'
+                    />
+                  </div>
+                  <div className='flex flex-col items-start gap-2 text-sm sm:flex-row sm:items-center sm:justify-between sm:text-base'>
+                    <Label htmlFor='saleDate' className='text-sm font-normal sm:text-base'>
+                      Sale Date:
+                    </Label>
+                    <Input
+                      id='saleDate'
+                      type='date'
+                      value={saleDate}
+                      onChange={(e) => setSaleDate(e.target.value)}
+                      className='w-full text-sm sm:w-40 sm:text-base'
+                    />
+                  </div>
+                </>
+              )}
               <div className='flex flex-col border-t pt-2 text-base font-bold sm:flex-row sm:justify-between sm:text-lg'>
                 <span>Grand Total:</span>
                 <span>{formatPrice(grandTotal)}</span>
@@ -1509,13 +1637,27 @@ const Cart = ({
           )}
         </CardContent>
 
-        <CardFooter className='px-3 py-3 sm:px-4 sm:py-4'>
+        <CardFooter className='gap-2 px-3 py-3 sm:px-4 sm:py-4'>
+          {edit && (
+            <Button
+              variant='outline'
+              className='py-2 text-sm sm:py-2.5 sm:text-base'
+              disabled={loading}
+              onClick={() => router.push(edit.returnUrl)}
+            >
+              Cancel
+            </Button>
+          )}
           <Button
-            className='w-full py-2 text-sm sm:py-2.5 sm:text-base'
+            className={`${edit ? 'flex-1' : 'w-full'} py-2 text-sm sm:py-2.5 sm:text-base`}
             disabled={items.length === 0 || loading}
             onClick={handleConfirmOrder}
           >
-            {loading ? 'Processing...' : 'Create Order'}
+            {loading
+              ? 'Processing...'
+              : editSell
+                ? 'Update Order'
+                : 'Create Order'}
           </Button>
         </CardFooter>
 
@@ -1579,9 +1721,6 @@ const Cart = ({
                     Product
                   </TableHead>
                   <TableHead className='text-xs text-gray-900 sm:text-sm dark:text-gray-100'>
-                    Option
-                  </TableHead>
-                  <TableHead className='text-xs text-gray-900 sm:text-sm dark:text-gray-100'>
                     Shop
                   </TableHead>
                   <TableHead className='text-right text-xs text-gray-900 sm:text-sm dark:text-gray-100'>
@@ -1604,26 +1743,17 @@ const Cart = ({
                     <TableCell className='text-xs text-gray-900 sm:text-sm dark:text-gray-100'>
                       {index + 1}
                     </TableCell>
-                    <TableCell className='text-xs sm:text-sm'>
+                    <TableCell className='text-xs whitespace-normal sm:text-sm'>
                       <div>
                         <div className='font-medium text-gray-900 dark:text-gray-100'>
                           {item.product.name}
                         </div>
-                      
-                      </div>
-                    </TableCell>
-                    <TableCell className='text-xs sm:text-sm'>
-                      {item.subProduct ? (
-                        <div className='flex items-center space-x-1'>
-                          <div className='relative h-6 w-6'>
-                                                   {item.subProduct.name}
-
+                        {item.subProduct && (
+                          <div className='text-xs text-gray-500 dark:text-gray-400'>
+                            {item.subProduct.name}
                           </div>
-                       
-                        </div>
-                      ) : (
-                        <span className='text-gray-400'>-</span>
-                      )}
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell className='text-xs sm:text-sm'>
                       <div>
@@ -1668,6 +1798,14 @@ const Cart = ({
                 -{formatPrice(discount)}
               </span>
             </div>
+            {vat > 0 && (
+              <div className='flex justify-between text-xs sm:text-sm'>
+                <span className='text-gray-700 dark:text-gray-300'>VAT:</span>
+                <span className='text-gray-900 dark:text-gray-100'>
+                  {formatPrice(vat)}
+                </span>
+              </div>
+            )}
             <div className='flex justify-between border-t border-gray-200 pt-2 text-sm font-bold sm:text-base dark:border-gray-600'>
               <span className='text-gray-900 dark:text-gray-100'>
                 Grand Total:
@@ -1695,7 +1833,7 @@ const Cart = ({
             <Button
               variant='outline'
               onClick={() => setIsOrderConfirmModalOpen(false)}
-              className='w-full border-gray-300 py-2 text-sm text-gray-700 hover:bg-gray-50 sm:w-1/2 sm:py-2.5 sm:text-base dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700'
+              className='w-full border-gray-300 py-2 text-sm text-gray-700 hover:bg-gray-50 sm:w-auto sm:flex-1 sm:py-2.5 sm:text-base dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700'
               disabled={loading}
             >
               Cancel
@@ -1703,7 +1841,7 @@ const Cart = ({
             <Button
               onClick={handleCreateOrder}
               disabled={loading}
-              className='w-full py-2 text-sm sm:w-1/2 sm:py-2.5 sm:text-base'
+              className='w-full py-2 text-sm sm:w-auto sm:flex-1 sm:py-2.5 sm:text-base'
             >
               {loading ? (
                 <div className='flex items-center justify-center'>
@@ -1727,10 +1865,10 @@ const Cart = ({
                       d='M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z'
                     ></path>
                   </svg>
-                  Creating Order...
+                  {editSell ? 'Updating Order...' : 'Creating Order...'}
                 </div>
               ) : (
-                'Confirm Order'
+                editSell ? 'Confirm Update' : 'Confirm Order'
               )}
             </Button>
           </div>
@@ -1746,7 +1884,8 @@ export const ProductSearch = ({
   subCategories,
   initialSearchTerm = '',
   initialCategoryName = 'all',
-  initialSubCategoryName = 'all'
+  initialSubCategoryName = 'all',
+  edit
 }: ProductSearchProps) => {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -1777,6 +1916,27 @@ export const ProductSearch = ({
     }
   }, [searchFilters.category, subCategories, categories]);
 
+  // A batch label scanned into the search box finds its product (the product
+  // list itself has no batch barcodes)
+  const [batchHit, setBatchHit] = useState<{
+    code: string;
+    productId: string;
+  } | null>(null);
+  const scannedCode = searchFilters.productName.trim();
+  useEffect(() => {
+    if (!/^29\d{11}$/.test(scannedCode)) return;
+    let cancelled = false;
+    lookupBarcode(scannedCode)
+      .then((found) => {
+        if (!cancelled && found)
+          setBatchHit({ code: scannedCode, productId: found.product.id });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [scannedCode]);
+
   const filteredProducts = useMemo(() => {
     let filtered = products || [];
 
@@ -1802,6 +1962,7 @@ export const ProductSearch = ({
           product.name.toLowerCase().includes(searchTerm) ||
           product.productCode.toLowerCase().includes(searchTerm) ||
           (product.generic && product.generic.toLowerCase().includes(searchTerm)) ||
+          (batchHit?.code === exact && batchHit.productId === product.id) ||
           // A scanned barcode, or a variant's code
           product.barcode === exact ||
           (product.subProducts || []).some(
@@ -1814,18 +1975,27 @@ export const ProductSearch = ({
     }
 
     return filtered;
-  }, [searchFilters, products]);
+  }, [searchFilters, products, batchHit]);
 
   const [selectedProduct, setSelectedProduct] = useState<IProduct | null>(null);
   const [selectedSubProduct, setSelectedSubProduct] = useState<ISubProduct | null>(null);
   const [isSubProductModalOpen, setIsSubProductModalOpen] = useState(false);
+  // Cart line that is getting its missing sub-product
+  const [optionLine, setOptionLine] = useState<CartItem | null>(null);
   const [isShopModalOpen, setIsShopModalOpen] = useState(false);
-  const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  const [cartItems, setCartItems] = useState<CartItem[]>(
+    edit?.cartItems ?? []
+  );
   const [currentPage, setCurrentPage] = useState(1);
   const [productsPerPage] = useState(12);
 
+  const isEditing = Boolean(edit);
+  // Runs only when the filters change. Reading the address here instead of
+  // depending on searchParams matters: leaving the page changes them too, and
+  // writing the address again at that moment would cancel the navigation.
   const updateUrl = useCallback(() => {
-    const params = new URLSearchParams(searchParams.toString());
+    const params = new URLSearchParams(window.location.search);
+    const current = params.toString();
 
     if (searchFilters.productName) {
       params.set('searchTerm', searchFilters.productName);
@@ -1845,9 +2015,16 @@ export const ProductSearch = ({
       params.delete('subCategoryName');
     }
 
+    if (params.toString() === current) return;
+
     const newUrl = `${window.location.pathname}?${params.toString()}`;
-    router.push(newUrl, { scroll: false });
-  }, [searchFilters, router, searchParams]);
+    if (isEditing) {
+      // Keep the browser's Back button going to the sales list
+      router.replace(newUrl, { scroll: false });
+    } else {
+      router.push(newUrl, { scroll: false });
+    }
+  }, [searchFilters, router, isEditing]);
 
   useEffect(() => {
     updateUrl();
@@ -1916,7 +2093,54 @@ export const ProductSearch = ({
     }
   };
 
+  const handleChooseOption = (item: CartItem) => {
+    setOptionLine(item);
+    setSelectedProduct(item.product);
+    setIsSubProductModalOpen(true);
+  };
+
+  // Keeps the line's shop, quantity and price; only the option is filled in
+  const setLineOption = async (line: CartItem, subProduct: ISubProduct) => {
+    let availableQuantity = line.quantity;
+    try {
+      const availability = await getProductByShops(
+        line.product.id,
+        subProduct.id,
+        edit?.sell.id
+      );
+      availableQuantity =
+        availability?.shops?.find(
+          (shop: IShopStockInfo) => shop.shopId === line.shop.id
+        )?.quantity ?? 0;
+    } catch {
+      // the server checks the stock again on save
+    }
+    setCartItems((prevItems) =>
+      prevItems.map((item) =>
+        item.id === line.id
+          ? {
+              ...item,
+              subProduct,
+              subProductId: subProduct.id,
+              availableQuantity,
+              needsOption: false
+            }
+          : item
+      )
+    );
+    if (availableQuantity < line.quantity) {
+      toast.error(
+        `${subProduct.name}: only ${availableQuantity} in stock at ${line.shop.name}`
+      );
+    }
+  };
+
   const handleSelectSubProduct = (product: IProduct, subProduct: ISubProduct) => {
+    if (optionLine) {
+      setLineOption(optionLine, subProduct);
+      return;
+    }
+
     // Store the product and subproduct first
     setSelectedProduct(product);
     setSelectedSubProduct(subProduct);
@@ -1966,6 +2190,23 @@ export const ProductSearch = ({
     );
   };
 
+  const handleUpdatePrice = (id: string, unitPrice: number) => {
+    if (unitPrice < 0) return;
+
+    setCartItems((prevItems) =>
+      prevItems.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              unitPrice,
+              selectedPrice: unitPrice,
+              totalPrice: unitPrice * item.quantity
+            }
+          : item
+      )
+    );
+  };
+
   const handleRemoveItem = (id: string) => {
     setCartItems((prevItems) => prevItems.filter((item) => item.id !== id));
     toast.success('Item removed from cart');
@@ -1973,7 +2214,11 @@ export const ProductSearch = ({
 
   const handleCreateOrder = async (orderData: Partial<ISell>) => {
     try {
-      await createSell(orderData);
+      if (edit) {
+        await updateSell(edit.sell.id, orderData);
+      } else {
+        await createSell(orderData);
+      }
       return Promise.resolve();
     } catch (error) {
       return Promise.reject(error);
@@ -2031,6 +2276,16 @@ export const ProductSearch = ({
         } as ISubProduct)
       : null;
 
+    // The product's own barcode does not say which option it is
+    if (
+      !subProduct &&
+      product.subProducts?.some((sp) => sp.isActive !== false)
+    ) {
+      setSelectedProduct(product);
+      setIsSubProductModalOpen(true);
+      return { tone: 'info', text: `${label}: choose the option.` };
+    }
+
     if (mode === 'add') {
       const line = cartItems.find(
         (item) =>
@@ -2072,6 +2327,7 @@ export const ProductSearch = ({
 
   const handleCloseSubProductModal = () => {
     setIsSubProductModalOpen(false);
+    setOptionLine(null);
     // Don't set selectedProduct to null here, just close the modal
     // This way if the user closes without selecting, we still have the product for next time
   };
@@ -2258,9 +2514,12 @@ export const ProductSearch = ({
         <Cart
           items={cartItems}
           onUpdateQuantity={handleUpdateQuantity}
+          onUpdatePrice={handleUpdatePrice}
           onRemoveItem={handleRemoveItem}
+          onChooseOption={handleChooseOption}
           onCreateOrder={handleCreateOrder}
           onResetCart={handleResetCart}
+          edit={edit}
         />
       </div>
 
@@ -2279,6 +2538,7 @@ export const ProductSearch = ({
         isOpen={isShopModalOpen}
         onClose={handleCloseShopModal}
         onAddToCart={handleAddToCart}
+        editSellId={edit?.sell.id}
       />
     </div>
   );

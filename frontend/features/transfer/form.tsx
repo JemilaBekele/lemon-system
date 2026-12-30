@@ -46,7 +46,7 @@ interface FormData {
     productId: string;
     subProductId?: string;
     batchId: string;
-    quantity: number;
+    quantity: number | string; // as typed; '' until the user enters one
   }>;
 }
 
@@ -154,7 +154,7 @@ const DARK_SELECT_STYLES = {
   })
 };
 
-const EMPTY_ITEM = { productId: '', subProductId: '', batchId: '', quantity: 1 };
+const EMPTY_ITEM = { productId: '', subProductId: '', batchId: '', quantity: '' };
 const MAX_VISIBLE_OPTIONS = 50;
 
 // Build every lookup the rows need in one pass, so rendering a row never
@@ -381,6 +381,26 @@ export default function TransferForm({
     };
   }, [sourceType, sourceId]);
 
+  // Row problems are shown once the user has tried to save
+  const [showRowErrors, setShowRowErrors] = useState(false);
+
+  const isEmptyRow = (item: FormData['items'][number]) =>
+    !item.productId && !item.batchId && item.quantity === '';
+
+  const getRowError = (item: FormData['items'][number]): string | null => {
+    if (!item.productId) return 'Product is required';
+    if (!item.batchId) return 'Batch is required';
+    if (item.quantity === '') return 'Quantity is required';
+    const quantity = Number(item.quantity);
+    if (!Number.isInteger(quantity) || quantity <= 0)
+      return 'Quantity must be a whole number above 0';
+    // Unknown while the stock is loading: the server checks it on completion
+    const available = productIndex.batchQuantity.get(item.batchId);
+    if (available !== undefined && quantity > Math.floor(available))
+      return `Only ${Math.floor(available)} available`;
+    return null;
+  };
+
   const [isDark, setIsDark] = useState(false);
 
   useEffect(() => {
@@ -491,11 +511,15 @@ const onSubmit = async (data: FormData) => {
       return;
     }
 
-    // Validate items and format them for backend
-    const validItems = data.items.filter(
-      (item) => item.batchId && item.quantity > 0 && item.productId
-    );
-    
+    // Rows left completely empty are ignored. Any other row must be complete:
+    // never drop or change what the user entered without telling them
+    const validItems = data.items.filter((item) => !isEmptyRow(item));
+    if (validItems.some((item) => getRowError(item))) {
+      setShowRowErrors(true);
+      toast.error('Some items need fixing. Check the highlighted rows.');
+      setIsLoading(false);
+      return;
+    }
 
     // If no valid items, show error
     if (validItems.length === 0) {
@@ -902,6 +926,11 @@ const onSubmit = async (data: FormData) => {
                           field.onChange(newItems);
                         };
 
+                        const rowError =
+                          showRowErrors && !isEmptyRow(item)
+                            ? getRowError(item)
+                            : null;
+
                         return (
                           <div
                             key={index}
@@ -917,8 +946,7 @@ const onSubmit = async (data: FormData) => {
                                   updateRow({
                                     productId: value,
                                     subProductId: '',
-                                    batchId: '',
-                                    quantity: 1
+                                    batchId: ''
                                   })
                                 }
                                 isLoading={loadingProducts}
@@ -935,8 +963,7 @@ const onSubmit = async (data: FormData) => {
                                   onChange={(newValue: any) =>
                                     updateRow({
                                       subProductId: newValue?.value || '',
-                                      batchId: '',
-                                      quantity: 1
+                                      batchId: ''
                                     })
                                   }
                                   value={selectedSubProduct}
@@ -988,19 +1015,14 @@ const onSubmit = async (data: FormData) => {
                             {/* Quantity Input */}
                             <div>
                               <Input
-                                type='number'
+                                type='text'
+                                inputMode='numeric'
                                 placeholder='Qty'
-                                value={item.quantity}
-                                min={1}
-                                max={maxQuantity}
+                                aria-label={`Quantity for item ${index + 1}`}
+                                value={item.quantity.toString()}
                                 onChange={(e) => {
-                                  const quantity = Number(e.target.value);
-                                  updateRow({
-                                    quantity: Math.min(
-                                      isNaN(quantity) ? 0 : quantity,
-                                      maxQuantity
-                                    )
-                                  });
+                                  if (/^\d*$/.test(e.target.value))
+                                    updateRow({ quantity: e.target.value });
                                 }}
                                 disabled={!batchId || loadingProducts}
                               />
@@ -1008,6 +1030,11 @@ const onSubmit = async (data: FormData) => {
                                 <div className='text-muted-foreground mt-1 text-xs'>
                                   Max: {maxQuantity}
                                 </div>
+                              )}
+                              {rowError && (
+                                <p className='text-destructive mt-1 text-sm font-medium'>
+                                  {rowError}
+                                </p>
                               )}
                             </div>
 
@@ -1046,7 +1073,7 @@ const onSubmit = async (data: FormData) => {
                           onClick={() => {
                             field.onChange([
                               ...field.value,
-                              { productId: '', subProductId: '', batchId: '', quantity: 1 }
+                              { ...EMPTY_ITEM }
                             ]);
                           }}
                           disabled={loadingProducts}

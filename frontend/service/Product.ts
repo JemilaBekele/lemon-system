@@ -350,16 +350,14 @@ export const getSubProductDetails = async (
 
 export const getProductByShops = async (
   productId: string,
-  subProductId?: string // 👈 optional subProductId
+  subProductId?: string, // 👈 optional subProductId
+  excludeSellId?: string // sale being edited: ignore the stock it reserves
 ) => {
   try {
-
-    // Build URL with optional query
-    const url = subProductId
-      ? `/products/Batch/shop/find/ByShops/${productId}?subProductId=${subProductId}`
-      : `/products/Batch/shop/find/ByShops/${productId}`;
-
-    const response = await axiosInstance.get(url);
+    const response = await axiosInstance.get(
+      `/products/Batch/shop/find/ByShops/${productId}`,
+      { params: { subProductId, excludeSellId } }
+    );
 
     return response.data.batches; // ✅ returns product/subproduct stock info
   } catch (error) {

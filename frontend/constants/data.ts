@@ -156,6 +156,12 @@ export const navItems: NavItem[] = [
         permission: 'VIEW_ALL_SUBCATEGORIES'
       },
       {
+        title: 'Brand',
+        url: '/dashboard/brand',
+        shortcut: ['b', 'r'],
+        permission: 'VIEW_ALL_BRANDS'
+      },
+      {
         title: 'Unit OfMeasure',
         url: '/dashboard/UnitOfMeasure', // Update to your actual subcategory page route UnitOfMeasure ProductUnit
         // icon: 'userPen',

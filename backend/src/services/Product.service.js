@@ -3,9 +3,10 @@ const httpStatus = require('http-status');
 const ApiError = require('../utils/ApiError');
 const prisma = require('./prisma');
 const { runStockTransaction } = require('../utils/stockTransaction');
+const { assertBatchSubProduct } = require('../utils/batchSubProduct');
 const { uploadImage } = require('../utils/upload.util');
 const { getAccessibleLocations } = require('../utils/accessibleLocations');
-const { assignMissingBarcodes } = require('./barcode.service');
+const { assignMissingBarcodes, newBatchBarcode } = require('./barcode.service');
 
 // Get Product by ID
 const getProductById = async (id) => {
@@ -14,6 +15,7 @@ const getProductById = async (id) => {
     include: {
       category: true,
       subCategory: true,
+      brand: true,
       batches: true,
       unitOfMeasure: true,
       subProducts: {
@@ -261,6 +263,7 @@ const getAllProducts = async (userId) => {
     include: {
       category: true,
       subCategory: true,
+      brand: true,
       subProducts: true,
 
       unitOfMeasure: true,
@@ -842,6 +845,7 @@ const getActiveAllProducts = async (filter = {}, includeInactive = false) => {
     include: {
       category: true,
       subCategory: true,
+      brand: true,
       subProducts: true,
 
       unitOfMeasure: true,
@@ -904,6 +908,10 @@ const parseOptionalPrice = (value, label) => {
 
 const parseFormData = (data) => {
   const parsed = { ...data };
+
+  // The form sends an empty text when nothing is chosen
+  if (parsed.brandId === '') parsed.brandId = null;
+  if (parsed.subCategoryId === '') parsed.subCategoryId = null;
 
   // Boolean fields
   if (parsed.isActive !== undefined) {
@@ -1426,6 +1434,11 @@ const createProductBatch = async (productId, batchesData, userId) => {
     }
   }
 
+  // A batch without a subproduct is refused when the product has any
+  if (normalisedBatches.some((batch) => !batch.subProductId)) {
+    await assertBatchSubProduct(productId, null);
+  }
+
   // Validate subproducts if specified in batch data
   const batchesWithSubProducts = normalisedBatches.filter(
     (batch) => batch.subProductId,
@@ -1524,6 +1537,7 @@ const createProductBatch = async (productId, batchesData, userId) => {
         const productBatch = await tx.productBatch.create({
           data: {
             batchNumber,
+            barcode: await newBatchBarcode(tx),
             expiryDate: expiryDateISO,
             price: parseFloat(batchData.price) || 0,
             productId,
@@ -2080,6 +2094,7 @@ const updateProduct = async (id, updateBody, files) => {
       include: {
         category: true,
         subCategory: true,
+        brand: true,
         subProducts: true,
         unitOfMeasure: true,
         AdditionalPrice: true,
@@ -2224,18 +2239,7 @@ const createProductBatchsingle = async (productBatchBody) => {
     throw new ApiError(httpStatus.BAD_REQUEST, 'Product does not exist');
   }
 
-  if (subProductId) {
-    const subProduct = await prisma.subProduct.findFirst({
-      where: { id: subProductId, productId },
-      select: { id: true },
-    });
-    if (!subProduct) {
-      throw new ApiError(
-        httpStatus.BAD_REQUEST,
-        'Sub-product does not belong to this product',
-      );
-    }
-  }
+  await assertBatchSubProduct(productId, subProductId);
 
   let expiryDateISO;
   if (expiryDate) {
@@ -2259,6 +2263,7 @@ const createProductBatchsingle = async (productBatchBody) => {
       productId,
       subProductId: subProductId || null,
       batchNumber,
+      barcode: await newBatchBarcode(),
       expiryDate: expiryDateISO,
       price: batchPrice,
       storeId: storeId || null,
@@ -2303,6 +2308,7 @@ const getProductDetails = async (productId, userId) => {
         },
         subProducts: true,
 
+        brand: { select: { id: true, name: true } },
         subCategory: {
           select: {
             id: true,
@@ -2689,6 +2695,7 @@ const getProductDetails = async (productId, userId) => {
         imageUrl: product.imageUrl,
         category: product.category,
         subCategory: product.subCategory,
+        brand: product.brand,
         unitOfMeasure: product.unitOfMeasure,
         isActive: product.isActive,
         createdAt: product.createdAt,
@@ -2720,6 +2727,7 @@ const getProductBatchesByShops = async (
   productId,
   subProductId = null,
   shopIds = null,
+  excludeSellId = null, // a sale being edited does not reserve against itself
 ) => {
   // First, check if the product has subproducts
   const product = await prisma.product.findUnique({
@@ -2820,6 +2828,7 @@ const getProductBatchesByShops = async (
   // Get all pending/approved sells that affect stock availability
   const pendingSells = await prisma.sell.findMany({
     where: {
+      ...(excludeSellId && { id: { not: excludeSellId } }),
       items: {
         some: {
           ...(isSubProduct
@@ -3372,7 +3381,14 @@ const searchProducts = async (
     },
     select: { productId: true },
   });
-  const variantProductIds = new Set(variantHits.map((v) => v.productId));
+  // ... and so does the barcode on a batch label
+  const batchHits = await prisma.productBatch.findMany({
+    where: { barcode: searchTerm.trim() },
+    select: { productId: true },
+  });
+  const variantProductIds = new Set(
+    [...variantHits, ...batchHits].map((hit) => hit.productId),
+  );
 
   const filteredProducts = allProducts.filter((product) => {
     if (

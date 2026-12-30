@@ -63,6 +63,21 @@ export const employeeColumns: ColumnDef<IEmployee>[] = [
   },
 
   {
+    accessorKey: 'salesHistoryMonths',
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} title='Sales History' />
+    ),
+    cell: ({ row }) => {
+      const months = row.original.salesHistoryMonths ?? 4;
+      return (
+        <div>
+          {months} {months === 1 ? 'month' : 'months'}
+        </div>
+      );
+    }
+  },
+
+  {
     id: 'actions',
     cell: ({ row }) => <CellAction data={row.original} />
   }

@@ -36,56 +36,61 @@ const imagePath = (value) =>
   value ? String(value).replace(/\\/g, '/').replace(/^\/+/, '') : null;
 
 // The whole catalogue for the e-commerce product sync: units, categories,
-// sub-categories and products with their sub-products. The e-commerce price
+// sub-categories, brands and products with their sub-products. The e-commerce price
 // is the price the online shop uses (null = not set yet).
 router.get(
   '/api/integration/catalog',
   integrationAuth,
   catchAsync(async (req, res) => {
-    const [units, categories, subCategories, products] = await Promise.all([
-      prisma.unitOfMeasure.findMany({
-        select: { id: true, name: true, symbol: true },
-      }),
-      prisma.category.findMany({
-        select: { id: true, name: true, image: true, isActive: true },
-      }),
-      prisma.subCategory.findMany({
-        select: {
-          id: true,
-          name: true,
-          image: true,
-          isActive: true,
-          categoryId: true,
-        },
-      }),
-      prisma.product.findMany({
-        orderBy: { productCode: 'asc' },
-        select: {
-          id: true,
-          productCode: true,
-          name: true,
-          generic: true,
-          description: true,
-          imageUrl: true,
-          isActive: true,
-          categoryId: true,
-          subCategoryId: true,
-          unitOfMeasureId: true,
-          ecommercePrice: true,
-          subProducts: {
-            orderBy: { createdAt: 'asc' },
-            select: {
-              id: true,
-              name: true,
-              subProductCode: true,
-              imageUrl: true,
-              isActive: true,
-              ecommercePrice: true,
+    const [units, categories, subCategories, brands, products] =
+      await Promise.all([
+        prisma.unitOfMeasure.findMany({
+          select: { id: true, name: true, symbol: true },
+        }),
+        prisma.category.findMany({
+          select: { id: true, name: true, image: true, isActive: true },
+        }),
+        prisma.subCategory.findMany({
+          select: {
+            id: true,
+            name: true,
+            image: true,
+            isActive: true,
+            categoryId: true,
+          },
+        }),
+        prisma.brand.findMany({
+          select: { id: true, name: true, logo: true, isActive: true },
+        }),
+        prisma.product.findMany({
+          orderBy: { productCode: 'asc' },
+          select: {
+            id: true,
+            productCode: true,
+            name: true,
+            generic: true,
+            description: true,
+            imageUrl: true,
+            isActive: true,
+            categoryId: true,
+            subCategoryId: true,
+            brandId: true,
+            unitOfMeasureId: true,
+            ecommercePrice: true,
+            subProducts: {
+              orderBy: { createdAt: 'asc' },
+              select: {
+                id: true,
+                name: true,
+                subProductCode: true,
+                imageUrl: true,
+                isActive: true,
+                ecommercePrice: true,
+              },
             },
           },
-        },
-      }),
-    ]);
+        }),
+      ]);
 
     const price = (value) =>
       value === null || value === undefined ? null : Number(value);
@@ -102,6 +107,7 @@ router.get(
           ...s,
           image: imagePath(s.image),
         })),
+        brands: brands.map((b) => ({ ...b, logo: imagePath(b.logo) })),
         products: products.map((p) => ({
           ...p,
           imageUrl: imagePath(p.imageUrl),

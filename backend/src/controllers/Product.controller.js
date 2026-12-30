@@ -419,11 +419,13 @@ const getSubProductDetails = catchAsync(async (req, res) => {
 });
 const getProductBatchesByShopsController = catchAsync(async (req, res) => {
   const { productId } = req.params;
-  const { subProductId } = req.query; // 👈 get subProductId from query
+  const { subProductId, excludeSellId } = req.query; // 👈 get subProductId from query
 
   const batches = await productService.getProductBatchesByShops(
     productId,
     subProductId || null, // 👈 pass to service
+    null,
+    excludeSellId || null,
   );
 
   if (!batches) {

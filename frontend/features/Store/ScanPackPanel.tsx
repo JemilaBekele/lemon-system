@@ -6,15 +6,30 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import type { ISellItem } from '@/models/Sell';
 import {
   applyScan,
-  expectedBarcode,
+  formatExpiry,
   lineLabel,
   packableItems,
+  refusedMessage,
+  removeScan,
+  scannedBatches,
+  scannedCount,
   scanProgress,
+  type PackBatches,
   type ScanCounts
 } from '@/lib/packScan';
 import { lookupBarcode } from '@/service/barcode';
 
-type Feedback = { tone: 'ok' | 'bad'; title: string; detail?: string } | null;
+type Feedback = {
+  tone: 'ok' | 'warn' | 'bad';
+  title: string;
+  detail?: string;
+} | null;
+
+const TONES = {
+  ok: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300',
+  warn: 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200',
+  bad: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
+};
 
 // Short error beep with the Web Audio API (no sound file needed)
 const beep = (ok: boolean) => {
@@ -41,15 +56,24 @@ const beep = (ok: boolean) => {
 
 interface Props {
   items: ISellItem[];
+  batches: PackBatches;
+  /** Load the batches again (stock may have just arrived) */
+  reloadBatches: () => Promise<PackBatches>;
   counts: ScanCounts;
   onCountsChange: (counts: ScanCounts) => void;
 }
 
 /**
- * Packing a sale: scan every unit with a USB / Bluetooth scanner (it
- * types the code and presses Enter). Wrong items are refused.
+ * Packing a sale: scan the batch label of every unit with a USB / Bluetooth
+ * scanner (it types the code and presses Enter). Wrong items are refused.
  */
-export default function ScanPackPanel({ items, counts, onCountsChange }: Props) {
+export default function ScanPackPanel({
+  items,
+  batches,
+  reloadBatches,
+  counts,
+  onCountsChange
+}: Props) {
   const [typed, setTyped] = useState('');
   const [feedback, setFeedback] = useState<Feedback>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -69,16 +93,41 @@ export default function ScanPackPanel({ items, counts, onCountsChange }: Props) 
   const handleCode = async (raw: string) => {
     const code = raw.trim();
     if (!code) return;
-    const { counts: next, result } = applyScan(items, countsRef.current, code);
+    let { counts: next, result } = applyScan(
+      items,
+      batches,
+      countsRef.current,
+      code
+    );
+    if (result.kind === 'not-in-order' || result.kind === 'no-stock') {
+      // Stock may have reached the shop after this page was opened
+      setFeedback({ tone: 'warn', title: 'Checking the barcode…' });
+      try {
+        const fresh = await reloadBatches();
+        ({ counts: next, result } = applyScan(
+          items,
+          fresh,
+          countsRef.current,
+          code
+        ));
+      } catch {
+        // offline: keep the first answer
+      }
+    }
     if (result.kind === 'ok') {
       countsRef.current = next;
       onCountsChange(next);
       beep(true);
-      setFeedback({
-        tone: 'ok',
-        title: `✓ ${result.label}`,
-        detail: `${result.scanned} of ${result.needed} scanned`
-      });
+      const progress = `Batch ${result.batchNumber} · ${result.scanned} of ${result.needed} scanned`;
+      setFeedback(
+        result.sooner
+          ? {
+              tone: 'warn',
+              title: `✓ ${result.label}`,
+              detail: `${progress}. Batch ${result.sooner.batchNumber} expires sooner (${formatExpiry(result.sooner.expiryDate)}): use it first if you can.`
+            }
+          : { tone: 'ok', title: `✓ ${result.label}`, detail: progress }
+      );
       return;
     }
     beep(false);
@@ -90,21 +139,17 @@ export default function ScanPackPanel({ items, counts, onCountsChange }: Props) 
       });
       return;
     }
-    setFeedback({ tone: 'bad', title: 'WRONG ITEM', detail: 'Checking the barcode…' });
-    try {
-      const found = await lookupBarcode(code);
-      const name = found
-        ? found.subProduct
-          ? `${found.product.name} (${found.subProduct.name})`
-          : found.product.name
-        : null;
+    if (result.kind === 'no-stock') {
       setFeedback({
         tone: 'bad',
-        title: 'WRONG ITEM',
-        detail: name
-          ? `This is ${name}. It is not in this order. Take it out.`
-          : `Unknown barcode ${code}. Take it out.`
+        title: 'NOT ENOUGH STOCK',
+        detail: `The system has only ${result.available} of batch ${result.batchNumber} of ${result.label} in this shop. Use another batch.`
       });
+      return;
+    }
+    try {
+      const refused = refusedMessage(items, await lookupBarcode(code), code);
+      setFeedback({ tone: 'bad', ...refused });
     } catch {
       setFeedback({
         tone: 'bad',
@@ -114,10 +159,8 @@ export default function ScanPackPanel({ items, counts, onCountsChange }: Props) 
     }
   };
 
-  const removeOne = (itemId: string) => {
-    const current = countsRef.current[itemId] || 0;
-    if (current <= 0) return;
-    const next = { ...countsRef.current, [itemId]: current - 1 };
+  const removeOne = (itemId: string, batchId: string) => {
+    const next = removeScan(countsRef.current, itemId, batchId);
     countsRef.current = next;
     onCountsChange(next);
   };
@@ -145,8 +188,8 @@ export default function ScanPackPanel({ items, counts, onCountsChange }: Props) 
           </span>
         </CardTitle>
         <p className='text-muted-foreground text-sm'>
-          Scan every item you put in the box. Delivery is only possible when
-          every item is scanned; wrong items are refused.
+          Scan the batch label of every item you put in the box. The batch is
+          filled in by the scan; wrong items are refused.
         </p>
       </CardHeader>
       <CardContent className='space-y-3'>
@@ -170,11 +213,7 @@ export default function ScanPackPanel({ items, counts, onCountsChange }: Props) 
 
         {feedback && (
           <div
-            className={`rounded-lg p-3 ${
-              feedback.tone === 'ok'
-                ? 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300'
-                : 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
-            }`}
+            className={`rounded-lg p-3 ${TONES[feedback.tone]}`}
           >
             <p className='text-lg font-extrabold'>{feedback.title}</p>
             {feedback.detail && <p className='text-sm font-semibold'>{feedback.detail}</p>}
@@ -183,9 +222,10 @@ export default function ScanPackPanel({ items, counts, onCountsChange }: Props) 
 
         <div className='space-y-2'>
           {lines.map((item) => {
-            const scanned = counts[item.id] || 0;
+            const scanned = scannedCount(counts, item.id);
             const done = scanned >= item.quantity;
-            const code = expectedBarcode(item);
+            const available = batches[item.id] || [];
+            const picked = scannedBatches(item.id, batches, counts);
             return (
               <div
                 key={item.id}
@@ -195,34 +235,49 @@ export default function ScanPackPanel({ items, counts, onCountsChange }: Props) 
               >
                 {done ? (
                   <CheckCircle2 className='h-5 w-5 shrink-0 text-green-600' />
-                ) : code ? (
+                ) : available.length > 0 ? (
                   <Circle className='text-muted-foreground h-5 w-5 shrink-0' />
                 ) : (
                   <XCircle className='h-5 w-5 shrink-0 text-red-600' />
                 )}
                 <div className='min-w-0 flex-1'>
                   <p className='truncate font-semibold'>{lineLabel(item)}</p>
-                  <p
-                    className={`font-mono text-xs ${code ? 'text-muted-foreground' : 'text-red-600'}`}
-                  >
-                    {code ? `Barcode ${code}` : 'No barcode: print its label first'}
-                  </p>
+                  {picked.length > 0 ? (
+                    <div className='mt-1 flex flex-wrap gap-1.5'>
+                      {picked.map((batch) => (
+                        <span
+                          key={batch.batchId}
+                          className='bg-muted inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium'
+                        >
+                          Batch {batch.batchNumber} × {batch.quantity}
+                          <button
+                            type='button'
+                            onClick={() => removeOne(item.id, batch.batchId)}
+                            title='Remove one scan'
+                            aria-label={`Remove one scan of batch ${batch.batchNumber}`}
+                            className='text-muted-foreground hover:text-foreground'
+                          >
+                            <MinusCircle className='h-4 w-4' />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  ) : available.length > 0 ? (
+                    <p className='text-muted-foreground text-xs'>
+                      Take first: batch {available[0].batchNumber} (
+                      {formatExpiry(available[0].expiryDate)})
+                    </p>
+                  ) : (
+                    <p className='text-xs text-red-600'>
+                      No stock of this item in the shop
+                    </p>
+                  )}
                 </div>
                 <span
                   className={`text-base font-extrabold tabular-nums ${done ? 'text-green-600' : ''}`}
                 >
                   {scanned}/{item.quantity}
                 </span>
-                {scanned > 0 && (
-                  <button
-                    type='button'
-                    onClick={() => removeOne(item.id)}
-                    title='Remove one scan'
-                    className='text-muted-foreground hover:text-foreground'
-                  >
-                    <MinusCircle className='h-5 w-5' />
-                  </button>
-                )}
               </div>
             );
           })}

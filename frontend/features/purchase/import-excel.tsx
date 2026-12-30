@@ -39,6 +39,7 @@ import {
 } from "@/components/ui/select";
 import { createProductBatchSingle, getProducts } from "@/service/Product";
 import { createPurchase } from "@/service/purchase";
+import { PURCHASE_CATEGORY_OPTIONS } from "@/models/purchase";
 import { getStores } from "@/service/store";
 import { getSupplier } from "@/service/supplier";
 
@@ -528,6 +529,7 @@ export default function ImportPurchaseExcel() {
   const [stores, setStores] = useState<TNamed[]>([]);
   const [supplierId, setSupplierId] = useState("");
   const [storeId, setStoreId] = useState("");
+  const [category, setCategory] = useState("");
   const [invoiceNo, setInvoiceNo] = useState("");
   const [purchaseDate, setPurchaseDate] = useState(
     format(new Date(), "yyyy-MM-dd"),
@@ -552,6 +554,7 @@ export default function ImportPurchaseExcel() {
     resetFile();
     setSupplierId("");
     setStoreId("");
+    setCategory("");
     setInvoiceNo("");
     setNotes("");
     setPurchaseDate(format(new Date(), "yyyy-MM-dd"));
@@ -640,6 +643,7 @@ export default function ImportPurchaseExcel() {
   const headerMissing = [
     !supplierId && "supplier",
     !storeId && "store",
+    !category && "purchase category",
     !invoiceNo.trim() && "invoice number",
     !purchaseDate && "purchase date",
   ].filter(Boolean) as string[];
@@ -701,6 +705,7 @@ export default function ImportPurchaseExcel() {
         invoiceNo: invoiceNo.trim(),
         supplierId,
         storeId,
+        category,
         purchaseDate,
         notes: notes.trim() || undefined,
         items,
@@ -798,7 +803,22 @@ export default function ImportPurchaseExcel() {
                 onChange={(e) => setPurchaseDate(e.target.value)}
               />
             </div>
-            <div className="space-y-1 md:col-span-4">
+            <div className="space-y-1">
+              <Label>Purchase Category *</Label>
+              <Select value={category} onValueChange={setCategory}>
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="Import or Local" />
+                </SelectTrigger>
+                <SelectContent>
+                  {PURCHASE_CATEGORY_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1 md:col-span-3">
               <Label>Notes</Label>
               <Input
                 value={notes}

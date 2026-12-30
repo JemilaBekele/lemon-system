@@ -1,21 +1,22 @@
 import { axiosInstance } from './axiosIntance';
+import type { PackBatches } from '@/lib/packScan';
 
 export interface BarcodeLookup {
-  kind: 'product' | 'subProduct';
+  kind: 'batch' | 'product' | 'subProduct';
   product: { id: string; name: string; productCode?: string; imageUrl?: string };
   subProduct: { id: string; name: string; subProductCode?: string } | null;
+  batch?: { id: string; batchNumber: string; expiryDate: string | null } | null;
 }
 
 export interface BarcodeLabelItem {
-  kind: 'product' | 'subProduct';
-  id: string;
-  productId: string;
+  id: string; // the batch
   name: string;
   variantName: string | null;
   code: string;
-  barcode: string | null;
-  imageUrl?: string;
-  unit: string | null;
+  batchNumber: string;
+  expiryDate: string | null;
+  barcode: string;
+  quantity: number; // suggested number of labels
 }
 
 /** What a scanned barcode is, or null when no product has it. */
@@ -35,25 +36,26 @@ export const lookupBarcode = async (
   }
 };
 
-/** Products and variants with their barcodes, for printing labels. */
+/** Batches with their barcodes, for printing labels. */
 export const getBarcodeLabelItems = async (params: {
   search?: string;
+  /** Only the batches of this purchase */
+  purchaseId?: string;
   page?: number;
   limit?: number;
-}): Promise<{ items: BarcodeLabelItem[]; total: number; page: number; limit: number }> => {
+}): Promise<{
+  items: BarcodeLabelItem[];
+  total: number;
+  page: number;
+  limit: number;
+  invoiceNo: string | null;
+}> => {
   const response = await axiosInstance.get('/barcodes/labels', { params });
   return response.data;
 };
 
-/** Save a factory barcode, or pass null to generate a new one. */
-export const setItemBarcode = async (
-  kind: 'product' | 'subProduct',
-  id: string,
-  barcode: string | null
-): Promise<{ id: string; barcode: string }> => {
-  const path = kind === 'subProduct' ? 'sub-product' : 'product';
-  const response = await axiosInstance.patch(`/barcodes/${path}/${id}`, {
-    barcode
-  });
-  return response.data;
+/** The batches each pending line of a sale can be packed from. */
+export const getPackBatches = async (sellId: string): Promise<PackBatches> => {
+  const response = await axiosInstance.get(`/barcodes/pack/${sellId}`);
+  return response.data.batches;
 };

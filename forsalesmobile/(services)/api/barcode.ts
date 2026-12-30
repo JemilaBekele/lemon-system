@@ -32,7 +32,7 @@ export type ScanToCartResult =
   | {
       // The seller has to pick the shop or the price on the item's page
       status: "choose";
-      reason: "shop" | "price";
+      reason: "variant" | "shop" | "price";
       item: ScannedItem;
       shops: ScanShopChoice[];
     };
