@@ -6,6 +6,8 @@ const {
   createSaleFromEcommerceOrder,
   cancelEcommerceOrderSale,
 } = require('../services/ecommerceOrder.service');
+const { pendingSaleItems } = require('../services/shopPicker.service');
+const buildAvailability = require('../utils/onlineAvailability');
 
 const router = express.Router();
 
@@ -26,6 +28,19 @@ router.get(
       },
     });
     res.send({ success: true, data: { shops } });
+  }),
+);
+
+// Branches, so e-commerce staff can link each bank account to one
+router.get(
+  '/api/integration/branches',
+  integrationAuth,
+  catchAsync(async (req, res) => {
+    const branches = await prisma.branch.findMany({
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true },
+    });
+    res.send({ success: true, data: { branches } });
   }),
 );
 
@@ -123,52 +138,43 @@ router.get(
   }),
 );
 
-// Stock on hand for the online shop: every product and variant with its total
-// quantity across ALL shops and ALL stores (Available stock only). The shop
-// says "out of stock" only when nothing is left anywhere.
+// Stock on hand for the online shop, per product and variant:
+// - `branches`: what each branch can sell online, counting its SHOPS only
+//   (Available stock minus approved sales not delivered yet). Used for
+//   products linked to a branch.
+// - `quantity`: the total across ALL shops and ALL stores, for products that
+//   are not linked to a branch yet.
 router.get(
   '/api/integration/availability',
   integrationAuth,
   catchAsync(async (req, res) => {
     const where = { status: 'Available', quantity: { gt: 0 } };
-    const select = {
-      quantity: true,
-      batch: { select: { productId: true, subProductId: true } },
-    };
-    const [storeStocks, shopStocks] = await Promise.all([
-      prisma.storeStock.findMany({ where, select }),
-      prisma.shopStock.findMany({ where, select }),
+    const batch = { select: { productId: true, subProductId: true } };
+    const [storeStocks, shopStocks, pending, shops] = await Promise.all([
+      prisma.storeStock.findMany({ where, select: { quantity: true, batch } }),
+      prisma.shopStock.findMany({
+        where,
+        select: { quantity: true, shopId: true, batch },
+      }),
+      prisma.sellItem.groupBy({
+        by: ['shopId', 'productId', 'subProductId'],
+        where: pendingSaleItems,
+        _sum: { quantity: true },
+      }),
+      prisma.shop.findMany({ select: { id: true, branchId: true } }),
     ]);
-
-    const products = new Map();
-    [...storeStocks, ...shopStocks].forEach((row) => {
-      const { productId, subProductId } = row.batch;
-      const product = products.get(productId) || {
-        id: productId,
-        quantity: 0,
-        subProducts: new Map(),
-      };
-      product.quantity += row.quantity;
-      if (subProductId) {
-        product.subProducts.set(
-          subProductId,
-          (product.subProducts.get(subProductId) || 0) + row.quantity,
-        );
-      }
-      products.set(productId, product);
-    });
-
     res.send({
       success: true,
       data: {
-        products: [...products.values()].map((p) => ({
-          id: p.id,
-          quantity: p.quantity,
-          subProducts: [...p.subProducts].map(([id, quantity]) => ({
-            id,
-            quantity,
+        products: buildAvailability({
+          storeStocks,
+          shopStocks,
+          pending: pending.map(({ _sum: sum, ...row }) => ({
+            ...row,
+            quantity: sum.quantity || 0,
           })),
-        })),
+          shops,
+        }),
       },
     });
   }),

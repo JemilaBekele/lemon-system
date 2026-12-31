@@ -6,13 +6,16 @@ const {
   getShopNotificationRecipients,
 } = require('../utils/accessibleLocations');
 const { generateInvoiceNumber, cancelSale } = require('./Sell.service');
+const { pickShopsForLines } = require('./shopPicker.service');
 
 // Online orders from the e-commerce system. When staff confirm an order
 // there, it is sent here and becomes a normal sale:
 // - source ECOMMERCE, with the order id (unique, so the same order can never
 //   become two sales) and order number;
 // - status APPROVED, at the prices the customer paid online;
-// - each line in the stock shop of its warehouse (chosen in e-commerce);
+// - each line in a shop of its product's branch: the default shop when it has
+//   enough, else the shop holding the most (see shopPicker.service). Lines sent
+//   with a shop instead of a branch use that shop;
 // - the delivery fee in the notes (the sale total is the goods only).
 // Store staff then pick batches and deliver as usual; stock goes down then.
 
@@ -34,7 +37,9 @@ const validateOrder = (body) => {
   order.items.forEach((item, index) => {
     const line = `Line ${index + 1}`;
     if (!item.stockProductId) throw fail(`${line}: stockProductId is required`);
-    if (!item.stockShopId) throw fail(`${line}: stockShopId is required`);
+    if (!item.stockBranchId && !item.stockShopId) {
+      throw fail(`${line}: stockBranchId or stockShopId is required`);
+    }
     if (!Number.isInteger(item.quantity) || item.quantity <= 0) {
       throw fail(`${line}: quantity must be a whole number above 0`);
     }
@@ -138,7 +143,11 @@ const createSaleFromEcommerceOrder = async (body) => {
 
   // Check every product, variant and shop before writing anything
   const productIds = [...new Set(order.items.map((i) => i.stockProductId))];
-  const shopIds = [...new Set(order.items.map((i) => i.stockShopId))];
+  const shopIds = [
+    ...new Set(
+      order.items.filter((i) => !i.stockBranchId).map((i) => i.stockShopId),
+    ),
+  ];
   const [products, shops] = await Promise.all([
     prisma.product.findMany({
       where: { id: { in: productIds } },
@@ -165,15 +174,42 @@ const createSaleFromEcommerceOrder = async (body) => {
     ) {
       throw fail(`Line ${index + 1}: variant not found for ${product.name}`);
     }
-    if (!shopById.has(item.stockShopId)) {
+    if (!item.stockBranchId && !shopById.has(item.stockShopId)) {
       throw fail(`Line ${index + 1}: shop not found in stock`);
+    }
+  });
+
+  // Lines with a branch: choose the shop now, from the stock on hand
+  const branchItems = order.items.filter((item) => item.stockBranchId);
+  const picks = await pickShopsForLines(
+    branchItems.map((item) => ({
+      branchId: item.stockBranchId,
+      productId: item.stockProductId,
+      subProductId: item.stockSubProductId || null,
+      quantity: item.quantity,
+    })),
+  );
+  const pickByItem = new Map(branchItems.map((item, i) => [item, picks[i]]));
+  const shortLines = [];
+  order.items.forEach((item, index) => {
+    const pick = pickByItem.get(item);
+    if (!pick) return;
+    const { name } = productById.get(item.stockProductId);
+    if (!pick.shop) {
+      throw fail(`Line ${index + 1}: the branch of ${name} has no shop`);
+    }
+    shopById.set(pick.shop.id, pick.shop);
+    if (pick.short) {
+      shortLines.push(`${name} x${item.quantity} (${pick.shop.name})`);
     }
   });
 
   const lines = order.items.map((item) => ({
     productId: item.stockProductId,
     subProductId: item.stockSubProductId || null,
-    shopId: item.stockShopId,
+    shopId: item.stockBranchId
+      ? pickByItem.get(item).shop.id
+      : item.stockShopId,
     unitOfMeasureId: productById.get(item.stockProductId).unitOfMeasureId,
     quantity: item.quantity,
     unitPrice: money(item.unitPrice),
@@ -189,10 +225,14 @@ const createSaleFromEcommerceOrder = async (body) => {
           'en-US',
         )} birr (not included in this sale).`
       : 'No delivery fee.',
+    shortLines.length
+      ? `Move stock first, no shop has enough: ${shortLines.join(', ')}.`
+      : null,
     order.notes ? `Customer note: ${order.notes}` : null,
   ]
     .filter(Boolean)
-    .join(' ');
+    .join(' ')
+    .slice(0, 191); // the notes column's length
 
   // invoiceNo is handed out as max+1, so a concurrent sale may take the same
   // number first: retry with a new number on that conflict only

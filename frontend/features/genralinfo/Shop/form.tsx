@@ -10,12 +10,14 @@ import { useRouter } from 'next/navigation';
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
   FormMessage
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -33,7 +35,8 @@ import { getBranches } from '@/service/branch';
 
 const formSchema = z.object({
   name: z.string().min(1, 'Name is required'),
-  branchId: z.string().min(1, 'Branch is required')
+  branchId: z.string().min(1, 'Branch is required'),
+  isDefault: z.boolean()
 });
 
 interface ShopFormProps {
@@ -65,7 +68,8 @@ export default function ShopForm({
     resolver: zodResolver(formSchema),
     defaultValues: {
       name: initialData?.name || '',
-      branchId: initialData?.branchId || ''
+      branchId: initialData?.branchId || '',
+      isDefault: initialData?.isDefault ?? false
     }
   });
 
@@ -135,6 +139,29 @@ export default function ShopForm({
                     </SelectContent>
                   </Select>
                   <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            {/* Default shop */}
+            <FormField
+              control={form.control}
+              name='isDefault'
+              render={({ field }) => (
+                <FormItem className='flex items-center justify-between gap-4 rounded-lg border p-4'>
+                  <div className='space-y-1'>
+                    <FormLabel>Default shop</FormLabel>
+                    <FormDescription>
+                      Used first when selling and for online orders, if it has
+                      stock. Each branch can have one default shop.
+                    </FormDescription>
+                  </div>
+                  <FormControl>
+                    <Switch
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
+                  </FormControl>
                 </FormItem>
               )}
             />

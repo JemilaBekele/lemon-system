@@ -1,6 +1,7 @@
 'use client';
 
 import { ColumnDef } from '@tanstack/react-table';
+import { Badge } from '@/components/ui/badge';
 import { IShop } from '@/models/shop';
 import { DataTableColumnHeader } from '@/components/ui/table/data-table-column-header';
 import { ShopCellAction } from './cell-action'; // Adjust path if needed
@@ -11,7 +12,12 @@ export const shopColumns: ColumnDef<IShop>[] = [
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title='Name' />
     ),
-    cell: ({ row }) => <div>{row.original.name}</div>,
+    cell: ({ row }) => (
+      <div className='flex items-center gap-2'>
+        {row.original.name}
+        {row.original.isDefault && <Badge variant='secondary'>Default</Badge>}
+      </div>
+    ),
     enableColumnFilter: true
   },
 

@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { ColumnDef } from '@tanstack/react-table';
 import { DataTableColumnHeader } from '@/components/ui/table/data-table-column-header';
 import { PurchaseCellAction } from './cell-action';
@@ -19,10 +20,14 @@ export const purchaseColumns: ColumnDef<IPurchase>[] = [
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title='Invoice No' />
     ),
-    cell: ({ cell }) => (
-      <div className='font-medium'>
-        {cell.getValue<IPurchase['invoiceNo']>()}
-      </div>
+    cell: ({ row }) => (
+      <Link
+        href={`/dashboard/purchase/view?id=${row.original.id}`}
+        className='text-primary font-medium hover:underline'
+        title='View details'
+      >
+        {row.original.invoiceNo || 'View'}
+      </Link>
     ),
     enableColumnFilter: true
   },
@@ -94,37 +99,7 @@ export const purchaseColumns: ColumnDef<IPurchase>[] = [
     },
     enableColumnFilter: true
   },
-  {
-    accessorKey: 'paymentStatus',
-    header: ({ column }) => (
-      <DataTableColumnHeader column={column} title='Payment' />
-    ),
-    cell: ({ row }) => {
-      const paymentStatus = row.original.paymentStatus;
-      const amountPaid = Number(row.original.amountPaid || 0);
 
-      const paymentColors: Record<PurchasePaymentStatus, string> = {
-        UNPAID: 'bg-red-500 text-white',
-        PARTIALLY_PAID: 'bg-yellow-500 text-white',
-        PAID: 'bg-green-500 text-white'
-      };
-
-      if (!paymentStatus) return <div>-</div>;
-      return (
-        <div className='flex flex-col items-start gap-1'>
-          <Badge className={paymentColors[paymentStatus]}>
-            {PURCHASE_PAYMENT_STATUS_LABELS[paymentStatus] ?? paymentStatus}
-          </Badge>
-          {paymentStatus === 'PARTIALLY_PAID' && (
-            <span className='text-muted-foreground text-xs'>
-              Paid {amountPaid.toFixed(2)}
-            </span>
-          )}
-        </div>
-      );
-    },
-    enableColumnFilter: true
-  },
   {
     accessorKey: 'grandTotal',
     header: ({ column }) => (

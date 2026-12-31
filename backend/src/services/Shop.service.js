@@ -120,6 +120,19 @@ const getAllShopsbaseduser = async (userId = null) => {
   };
 };
 
+// Each branch has at most one default shop: when a shop is saved as the
+// default, the others in its branch lose it in the same transaction.
+const saveShop = async ({ id, branchId, isDefault }, save) =>
+  prisma.$transaction(async (tx) => {
+    if (isDefault === true) {
+      await tx.shop.updateMany({
+        where: { branchId, isDefault: true, ...(id && { id: { not: id } }) },
+        data: { isDefault: false },
+      });
+    }
+    return save(tx);
+  });
+
 // Create Shop
 const createShop = async (shopBody) => {
   // Check if shop with same name already exists
@@ -135,12 +148,14 @@ const createShop = async (shopBody) => {
     throw new ApiError(httpStatus.BAD_REQUEST, 'Branch not found');
   }
 
-  const shop = await prisma.shop.create({
-    data: shopBody,
-    include: {
-      branch: true,
-    },
-  });
+  const shop = await saveShop(shopBody, (tx) =>
+    tx.shop.create({
+      data: shopBody,
+      include: {
+        branch: true,
+      },
+    }),
+  );
   return shop;
 };
 
@@ -168,13 +183,22 @@ const updateShop = async (id, updateBody) => {
     }
   }
 
-  const updatedShop = await prisma.shop.update({
-    where: { id },
-    data: updateBody,
-    include: {
-      branch: true,
-    },
-  });
+  // The values after the update, so moving a default shop to another branch
+  // can't leave that branch with two
+  const saved = {
+    id,
+    branchId: updateBody.branchId || existingShop.branchId,
+    isDefault: updateBody.isDefault ?? existingShop.isDefault,
+  };
+  const updatedShop = await saveShop(saved, (tx) =>
+    tx.shop.update({
+      where: { id },
+      data: updateBody,
+      include: {
+        branch: true,
+      },
+    }),
+  );
 
   return updatedShop;
 };

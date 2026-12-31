@@ -328,14 +328,7 @@ const PurchasedetailPage: React.FC<PurchaseViewProps> = ({ id }) => {
           ) : null}
           <span>{PURCHASE_STATUS_LABELS[purchase.status] ?? purchase.status}</span>
         </Badge>
-        {purchase.paymentStatus && (
-          <Badge
-            className={`mt-1 md:mt-0 ${paymentBadgeClass[purchase.paymentStatus] ?? ''}`}
-          >
-            {PURCHASE_PAYMENT_STATUS_LABELS[purchase.paymentStatus] ??
-              purchase.paymentStatus}
-          </Badge>
-        )}
+      
       </CardTitle>
     </CardHeader>
     <CardContent className='space-y-4 p-4 md:space-y-6 md:p-6'>

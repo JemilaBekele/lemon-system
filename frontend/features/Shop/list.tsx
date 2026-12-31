@@ -621,14 +621,17 @@ const ShopBatchModal = ({
         setShopAvailability(availabilityData);
 
         if (availabilityData?.shops?.length > 0) {
-          const firstAvailableShop = shops.find((shop) =>
+          const availableShops = shops.filter((shop) =>
             availabilityData.shops.some(
               (avail: { shopId: string; quantity: number }) =>
                 avail.shopId === shop.id && avail.quantity > 0
             )
           );
-          if (firstAvailableShop) {
-            setSelectedShop(firstAvailableShop);
+          // The default shop when it has stock, otherwise the first that does
+          const preselectedShop =
+            availableShops.find((shop) => shop.isDefault) ?? availableShops[0];
+          if (preselectedShop) {
+            setSelectedShop(preselectedShop);
           }
         }
       } catch  {

@@ -131,6 +131,9 @@ model Branch {
 model Shop {
   id          String @id @default(uuid()) @map("_id") @db.Char(36)
   name        String
+  // Preselected when selling, and first choice for online orders. At most one
+  // shop per branch has it (see Shop.service)
+  isDefault   Boolean @default(false)
   branchId    String
   branch      Branch   @relation(fields: [branchId], references: [id])
   createdAt   DateTime @default(now()) @map("created_at")

@@ -51,11 +51,12 @@ export default function PurchaseListingPage() {
   if (result.error) return <div>Error loading purchases.</div>;
 
   // ──────────────────────────────────────────────
-  // Client-side search filter (example: supplier name)
+  // Client-side search filter (supplier name or invoice number)
   // ──────────────────────────────────────────────
   const filteredData = result.purchases.filter(
     (item) =>
-      item?.supplier?.name?.toLowerCase().includes(search.toLowerCase()) &&
+      (item.supplier?.name?.toLowerCase().includes(search.toLowerCase()) ||
+        item.invoiceNo?.toLowerCase().includes(search.toLowerCase())) &&
       (purchaseCategory === 'all' ||
         (item.category ?? 'none') === purchaseCategory)
   );
