@@ -227,6 +227,11 @@ const SALE_STATUS_LABELS = {
   RETURNED: 'returned',
 };
 const MAX_PAGE_SIZE = 100;
+
+// Online orders and other orders have separate lists: ECOMMERCE or STOCK.
+// Anything else (e.g. the mobile app sends nothing) lists both.
+const sourceFilter = (source) =>
+  ['ECOMMERCE', 'STOCK'].includes(source) ? { source } : {};
 const MAX_EXPORT_ROWS = 50000;
 
 // Sales list for the dashboard: one page at a time, filtered in the database.
@@ -243,6 +248,7 @@ const getAllSells = async ({
   employeeId,
   unchecked = false,
   exportAll = false,
+  source,
   withItems = false, // export only: add the item lines (accounting export)
 } = {}) => {
   const twelveMonthsAgo = subMonths(new Date(), 12); // Default time range
@@ -261,6 +267,7 @@ const getAllSells = async ({
     scope.saleDate = { gte: twelveMonthsAgo };
   }
   if (branchId) scope.branchId = branchId;
+  Object.assign(scope, sourceFilter(source));
 
   const uncheckedWhere = {
     SellStockCorrection: {
@@ -287,6 +294,7 @@ const getAllSells = async ({
     filters.push({
       OR: [
         { invoiceNo: { contains: search } },
+        { externalOrderNumber: { contains: search } },
         { customer: { is: { name: { contains: search } } } },
         { createdBy: { is: { name: { contains: search } } } },
         ...(matchingStatuses.length > 0
@@ -3597,6 +3605,7 @@ const getAllSellsForStoreweb = async ({
   customerName,
   salesPersonName,
   status,
+  source,
   q,
   page = 1,
   limit = 10,
@@ -3605,7 +3614,10 @@ const getAllSellsForStoreweb = async ({
   const emptyStockCounts = { PENDING: 0, PARTIAL: 0 };
 
   // Scope of the counts: not NOT_APPROVED, date range on saleDate, user's shops
-  const scope = { saleStatus: { not: 'NOT_APPROVED' } };
+  const scope = {
+    saleStatus: { not: 'NOT_APPROVED' },
+    ...sourceFilter(source),
+  };
   const twelveMonthsAgo = subMonths(new Date(), 12);
   const startDateObj = startDate ? new Date(startDate) : undefined;
   const endDateObj = endDate ? new Date(endDate) : undefined;
@@ -3690,6 +3702,7 @@ const getAllSellsForStoreweb = async ({
     filters.push({
       OR: [
         { invoiceNo: { contains: search } },
+        { externalOrderNumber: { contains: search } },
         { customer: { is: { name: { contains: search } } } },
         ...(matchingStatuses.length > 0
           ? [{ saleStatus: { in: matchingStatuses } }]
@@ -3722,7 +3735,24 @@ const getAllSellsForStoreweb = async ({
         orderBy: { createdAt: 'desc' },
         skip,
         take,
-        include: SELL_LIST_INCLUDE,
+        include: {
+          ...SELL_LIST_INCLUDE,
+          // The delivery table of online orders shows the lines of the user's shops
+          ...(source === 'ECOMMERCE' && {
+            items: {
+              where: scope.items && scope.items.some,
+              orderBy: { createdAt: 'asc' },
+              select: {
+                id: true,
+                quantity: true,
+                itemSaleStatus: true,
+                product: { select: { name: true } },
+                subProduct: { select: { name: true } },
+                shop: { select: { id: true, name: true } },
+              },
+            },
+          }),
+        },
       }),
       prisma.sell.count({ where }),
       prisma.sell.count({ where: scope }),

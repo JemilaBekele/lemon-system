@@ -5,8 +5,8 @@ import { parseAsInteger, parseAsString, useQueryStates } from 'nuqs';
 import { useDataVersion } from '@/lib/data-version';
 import { DataTable } from '@/components/ui/table/newdatatable';
 import { DataTableSkeleton } from '@/components/ui/table/data-table-skeleton';
-import { getAllSells, exportSells } from '@/service/Sell';
-import { sellColumns } from './tables/columns';
+import { getAllSells, exportSells, type SaleSource } from '@/service/Sell';
+import { ecommerceSellColumns, sellColumns } from './tables/columns';
 import { ISell, SaleStatus } from '@/models/Sell';
 import { AlertCircle } from 'lucide-react';
 import { RadioGroup } from '@/components/ui/radio-group';
@@ -37,7 +37,12 @@ const toIsoDate = (value: string) => {
   return isNaN(date.getTime()) ? undefined : date.toISOString();
 };
 
-export default function SellListingPage() {
+export default function SellListingPage({
+  source = 'STOCK'
+}: {
+  source?: SaleSource;
+}) {
+  const isOnline = source === 'ECOMMERCE';
   const getSaleStatusDisplayText = (status: SaleStatus): string => {
     switch (status) {
       case SaleStatus.APPROVED:
@@ -136,6 +141,7 @@ export default function SellListingPage() {
 
   // Every filter is applied on the server, so all of them are part of the key
   const key = [
+    source,
     page,
     limit,
     startDate ?? '',
@@ -166,7 +172,8 @@ export default function SellListingPage() {
       q: debouncedSearch,
       status: statusFilter,
       employee: employeeFilter,
-      unchecked: uncheckedCorrectionsFilter
+      unchecked: uncheckedCorrectionsFilter,
+      source
     })
       .then((res) => {
         if (!cancelled)
@@ -236,7 +243,9 @@ export default function SellListingPage() {
     <div className='space-y-6'>
       {/* Export Buttons and Header */}
       <div className="flex items-center justify-between">
-        <div className="text-lg font-semibold">Sales Management</div>
+        <div className="text-lg font-semibold">
+          {isOnline ? 'E-commerce Orders' : 'Sales Management'}
+        </div>
         <div className="flex flex-wrap items-start gap-2">
         <ExportPeachtree
           startDate={startDate}
@@ -249,6 +258,7 @@ export default function SellListingPage() {
               status: statusFilter,
               employee: employeeFilter,
               unchecked: uncheckedCorrectionsFilter,
+              source,
               withItems: true
             })
           }
@@ -262,7 +272,8 @@ export default function SellListingPage() {
               q: debouncedSearch,
               status: statusFilter,
               employee: employeeFilter,
-              unchecked: uncheckedCorrectionsFilter
+              unchecked: uncheckedCorrectionsFilter,
+              source
             })
           }
           statusCounts={allStatusCounts}
@@ -271,7 +282,8 @@ export default function SellListingPage() {
         </div>
       </div>
 
-      {/* Employee Filter Dropdown - Client Component */}
+      {/* Employee Filter Dropdown (online orders have no seller) */}
+      {!isOnline && (
       <EmployeeFilter
         employees={employees}
         currentEmployeeFilter={employeeFilter}
@@ -282,6 +294,7 @@ export default function SellListingPage() {
         endDate={endDate}
         uncheckedCorrectionsFilter={uncheckedCorrectionsFilter}
       />
+      )}
 
       {/* Additional Filters Section */}
       <div className="rounded-lg border bg-card p-4">
@@ -455,7 +468,7 @@ export default function SellListingPage() {
       <DataTable
         data={paginatedData}
         totalItems={filteredCount}
-        columns={sellColumns}
+        columns={isOnline ? ecommerceSellColumns : sellColumns}
         currentPage={page}
         itemsPerPage={limit}
         searchValue={search}

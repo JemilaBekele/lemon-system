@@ -13,11 +13,15 @@ interface SellsResponse {
   sells: ISell[];
 }
 
+/** ECOMMERCE = online orders, STOCK = all other orders */
+export type SaleSource = 'ECOMMERCE' | 'STOCK';
+
 export interface SellListParams extends PaginationParams {
   q?: string;
   status?: string;
   employee?: string;
   unchecked?: boolean;
+  source?: SaleSource;
 }
 
 // ✅ Get one page of sells; filtering and counting happen on the server
@@ -29,7 +33,8 @@ export const getAllSells = async ({
   q,
   status,
   employee,
-  unchecked
+  unchecked,
+  source
 }: SellListParams = {}): Promise<{
   data: ISell[];
   filteredCount: number;
@@ -51,6 +56,7 @@ export const getAllSells = async ({
     if (status && status !== 'all') query.append('status', status);
     if (employee && employee !== 'all') query.append('employee', employee);
     if (unchecked) query.append('unchecked', 'true');
+    if (source) query.append('source', source);
 
     const url = `/sells?${query}`;
     const response = await axiosInstance.get<SellsResponse>(url);
@@ -75,6 +81,7 @@ export const exportSells = async ({
   status,
   employee,
   unchecked,
+  source,
   withItems
 }: SellListParams & { withItems?: boolean } = {}): Promise<ISell[]> => {
   const query = new URLSearchParams({ export: 'true' });
@@ -86,6 +93,7 @@ export const exportSells = async ({
   if (status && status !== 'all') query.append('status', status);
   if (employee && employee !== 'all') query.append('employee', employee);
   if (unchecked) query.append('unchecked', 'true');
+  if (source) query.append('source', source);
 
   const response = await axiosInstance.get<SellsResponse>(`/sells?${query}`);
   return response.data.sells;
@@ -94,6 +102,7 @@ export const exportSells = async ({
 export interface ScopedSellListParams extends PaginationParams {
   q?: string;
   status?: string;
+  source?: SaleSource; // store orders only
 }
 
 // ✅ Own Sales: one page of the user's sales; filtering and counting happen on the server
@@ -144,7 +153,8 @@ export const getAllSellsstoregetAll = async ({
   startDate,
   endDate,
   q,
-  status
+  status,
+  source
 }: ScopedSellListParams = {}): Promise<{
   data: ISell[];
   filteredCount: number;
@@ -162,6 +172,7 @@ export const getAllSellsstoregetAll = async ({
   if (endDate) query.append('endDate', endDate);
   if (q) query.append('q', q);
   if (status && status !== 'all') query.append('status', status);
+  if (source) query.append('source', source);
 
   const url = `/sells/store/getAll/web?${query}`;
   const response = await axiosInstance.get<SellsResponse>(url);

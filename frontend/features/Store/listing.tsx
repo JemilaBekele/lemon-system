@@ -5,8 +5,8 @@ import { parseAsInteger, parseAsString, useQueryStates } from 'nuqs';
 import { useDataVersion } from '@/lib/data-version';
 import { DataTable } from '@/components/ui/table/newdatatable';
 import { DataTableSkeleton } from '@/components/ui/table/data-table-skeleton';
-import { getAllSellsstoregetAll } from '@/service/Sell';
-import { sellColumns } from './tables/columns';
+import { getAllSellsstoregetAll, type SaleSource } from '@/service/Sell';
+import { ecommerceSellColumns, sellColumns } from './tables/columns';
 import { ISell, SaleStatus } from '@/models/Sell';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { AlertCircle, Check } from 'lucide-react';
@@ -125,7 +125,11 @@ function StatusCard({
   );
 }
 
-export default function SellListingPage() {
+export default function SellListingPage({
+  source = 'STOCK'
+}: {
+  source?: SaleSource;
+}) {
   // ────────────────────────────────────────────────────────────────
   // Query‑string inputs - Add status filter
   // ────────────────────────────────────────────────────────────────
@@ -176,6 +180,7 @@ export default function SellListingPage() {
 
   // Every filter is applied on the server, so all of them are part of the key
   const key = [
+    source,
     page,
     limit,
     startDate ?? '',
@@ -194,7 +199,8 @@ export default function SellListingPage() {
       startDate,
       endDate,
       q: debouncedSearch,
-      status: statusFilter
+      status: statusFilter,
+      source
     })
       .then((res) => {
         if (!cancelled)
@@ -394,7 +400,7 @@ export default function SellListingPage() {
       <DataTable
         data={paginatedData}
         totalItems={filteredCount} // Use filtered count for pagination
-        columns={sellColumns}
+        columns={source === 'ECOMMERCE' ? ecommerceSellColumns : sellColumns}
         currentPage={page}
         itemsPerPage={limit}
         searchValue={search}

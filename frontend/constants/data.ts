@@ -84,6 +84,12 @@ export const navItems: NavItem[] = [
         permission: 'VIEW_ALL_SELLS'
       },
       {
+        title: 'E-commerce Orders',
+        url: '/dashboard/EcommerceOrder',
+        shortcut: ['e', 'o'],
+        permission: 'VIEW_ALL_SELLS'
+      },
+      {
         title: 'My Orders ',
         url: '/dashboard/UserBasedSell',
         // icon: 'userPen',
@@ -113,6 +119,12 @@ export const navItems: NavItem[] = [
         url: '/dashboard/StoreOrder',
         // icon: 'userPen',
         shortcut: ['so', 'so'],
+        permission: 'VIEW_AND_MANAGE_STORE_AND_SHOPS'
+      },
+      {
+        title: 'E-commerce Orders',
+        url: '/dashboard/StoreEcommerceOrder',
+        shortcut: ['s', 'e'],
         permission: 'VIEW_AND_MANAGE_STORE_AND_SHOPS'
       }
 

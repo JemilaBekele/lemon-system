@@ -218,3 +218,18 @@ export const sellColumns: ColumnDef<ISell>[] = [
     cell: ({ row }) => <SellCellAction data={row.original} />
   }
 ];
+
+// Online orders have no seller: show the order number from the website instead
+export const ecommerceSellColumns: ColumnDef<ISell>[] = sellColumns.map(
+  (column) =>
+    'accessorKey' in column && column.accessorKey === 'createdBy'
+      ? {
+          accessorKey: 'externalOrderNumber',
+          header: ({ column }) => (
+            <DataTableColumnHeader column={column} title='Online Order No' />
+          ),
+          cell: ({ row }) => <div>{row.original.externalOrderNumber ?? '-'}</div>,
+          enableColumnFilter: true
+        }
+      : column
+);

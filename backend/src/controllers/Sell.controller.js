@@ -60,6 +60,7 @@ const getSells = catchAsync(async (req, res) => {
     status,
     employee,
     unchecked,
+    source,
     export: exportAll,
     withItems,
   } = req.query;
@@ -73,6 +74,7 @@ const getSells = catchAsync(async (req, res) => {
     saleStatus: status,
     employeeId: employee,
     unchecked: unchecked === 'true',
+    source,
     exportAll: exportAll === 'true',
     withItems: withItems === 'true',
   });
@@ -128,6 +130,7 @@ const getAllSellsForStoreweb = catchAsync(async (req, res) => {
     customerName,
     salesPersonName,
     status,
+    source,
     q,
     page,
     limit,
@@ -140,6 +143,7 @@ const getAllSellsForStoreweb = catchAsync(async (req, res) => {
     customerName: customerName?.trim(),
     salesPersonName: salesPersonName?.trim(),
     status,
+    source,
     q,
     page,
     limit,

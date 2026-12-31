@@ -4,7 +4,7 @@ import { ColumnDef } from '@tanstack/react-table';
 import { DataTableColumnHeader } from '@/components/ui/table/data-table-column-header';
 import { CalendarDays } from 'lucide-react';
 import { SellCellAction } from './cell-action';
-import { ISell, SaleStatus } from '@/models/Sell';
+import { ISell, ItemSaleStatus, SaleStatus } from '@/models/Sell';
 import { Badge } from '@/components/ui/badge';
 import { useRouter } from 'next/navigation';
 
@@ -180,4 +180,97 @@ export const sellColumns: ColumnDef<ISell>[] = [
     id: 'actions',
     cell: ({ row }) => <SellCellAction data={row.original} />
   }
+];
+
+const columnFor = (key: keyof ISell) =>
+  sellColumns.filter(
+    (column) => 'accessorKey' in column && column.accessorKey === key
+  );
+
+// Delivery tracking of online orders: who, from which shop, what is delivered
+export const ecommerceSellColumns: ColumnDef<ISell>[] = [
+  ...columnFor('saleDate'),
+  {
+    accessorKey: 'externalOrderNumber',
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} title='Online Order No' />
+    ),
+    cell: ({ row }) => (
+      <div className='font-medium'>
+        {row.original.externalOrderNumber ?? '-'}
+      </div>
+    )
+  },
+  ...columnFor('invoiceNo'),
+  {
+    accessorKey: 'customer',
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} title='Customer' />
+    ),
+    cell: ({ row }) => {
+      const customer = row.original.customer;
+      return (
+        <div>
+          <div>{customer?.name ?? '-'}</div>
+          {customer?.phone1 && (
+            <a
+              href={`tel:${customer.phone1}`}
+              className='text-muted-foreground text-xs hover:underline'
+            >
+              {customer.phone1}
+            </a>
+          )}
+        </div>
+      );
+    }
+  },
+  {
+    id: 'shops',
+    header: 'Shop',
+    cell: ({ row }) => {
+      const shops = new Set(
+        (row.original.items ?? []).map((item) => item.shop?.name)
+      );
+      return <div>{[...shops].filter(Boolean).join(', ') || '-'}</div>;
+    }
+  },
+  {
+    id: 'items',
+    header: 'Items',
+    cell: ({ row }) => (
+      <div className='space-y-0.5 text-sm'>
+        {(row.original.items ?? []).map((item) => (
+          <div key={item.id}>
+            {item.subProduct?.name ?? item.product?.name ?? '-'} ×{' '}
+            {item.quantity}
+          </div>
+        ))}
+      </div>
+    )
+  },
+  {
+    id: 'delivered',
+    header: 'Delivered',
+    cell: ({ row }) => {
+      const items = row.original.items ?? [];
+      const done = items.filter(
+        (item) => item.itemSaleStatus === ItemSaleStatus.DELIVERED
+      ).length;
+      return (
+        <div
+          className={
+            items.length > 0 && done === items.length
+              ? 'font-semibold text-green-600 dark:text-green-400'
+              : ''
+          }
+        >
+          {done} of {items.length}
+        </div>
+      );
+    }
+  },
+  ...columnFor('grandTotal'),
+  ...columnFor('saleStatus'),
+  ...columnFor('SellStockCorrection'),
+  ...sellColumns.filter((column) => column.id === 'actions')
 ];
