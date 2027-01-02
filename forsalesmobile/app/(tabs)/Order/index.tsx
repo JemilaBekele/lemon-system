@@ -19,6 +19,7 @@ import {
   Label,
 } from 'tamagui';
 import { useFocusEffect } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { formatMoney } from '@/(utils)/format';
 
@@ -1314,6 +1315,7 @@ const SellDetailModal = ({
   isConverting: boolean;
   onReturnCorrection: () => void;
 }) => {
+  const insets = useSafeAreaInsets();
   const getStatusText = (status: string) => {
     switch (status) {
       case 'DELIVERED': return 'Delivered';
@@ -1375,6 +1377,7 @@ const SellDetailModal = ({
           borderTopLeftRadius={20}
           borderTopRightRadius={20}
           padding={16}
+          paddingBottom={16 + insets.bottom}
           maxHeight="85%"
         >
           <ScrollView showsVerticalScrollIndicator={false}>

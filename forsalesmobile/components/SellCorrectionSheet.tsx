@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { Button, ScrollView, Spinner, Text, XStack, YStack } from 'tamagui';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatMoney, toNumber } from '@/(utils)/format';
 import { lineItemName } from '@/(utils)/itemName';
 import AppImage from '@/components/AppImage';
@@ -47,6 +48,10 @@ type Props = {
 const batchKey = (itemIndex: number, batchIndex: number) => `${itemIndex}:${batchIndex}`;
 
 export default function SellCorrectionSheet({ sellId, visible, onClose, onCreated }: Props) {
+  // Android draws the modal under the status and navigation bars; the iOS page
+  // sheet already starts below the status bar
+  const insets = useSafeAreaInsets();
+  const topInset = Platform.OS === 'android' ? insets.top : 0;
   const { data: sell, isLoading, error, refetch } = useSellForCorrection(visible ? sellId : undefined);
   const createMutation = useCreateSellCorrection();
 
@@ -427,7 +432,8 @@ export default function SellCorrectionSheet({ sellId, visible, onClose, onCreate
             justifyContent="space-between"
             alignItems="center"
             paddingHorizontal={16}
-            paddingVertical={14}
+            paddingTop={14 + topInset}
+            paddingBottom={14}
             borderBottomWidth={1}
             borderBottomColor={C.border}
             gap={12}
@@ -453,7 +459,14 @@ export default function SellCorrectionSheet({ sellId, visible, onClose, onCreate
           </ScrollView>
 
           {sell ? (
-            <XStack gap={12} padding={16} borderTopWidth={1} borderTopColor={C.border}>
+            <XStack
+              gap={12}
+              paddingHorizontal={16}
+              paddingTop={16}
+              paddingBottom={16 + insets.bottom}
+              borderTopWidth={1}
+              borderTopColor={C.border}
+            >
               <Button
                 flex={1}
                 backgroundColor="white"

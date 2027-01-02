@@ -20,7 +20,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useSocketSafe } from '@/(redux)/notification';
 import { Notification } from '@/(services)/socket';
 import { getUserDashboardSummary } from '@/(services)/api/dashboard';
-import { formatMoney, formatQty, toNumber } from '@/(utils)/format';
+import { formatQty } from '@/(utils)/format';
 import { AlertType, SEVERITY, StockAlertItem as AlertItem } from '@/components/stock-alert-item';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -240,9 +240,6 @@ const DashboardScreen = () => {
     expiringSoonProducts: []
   };
 
-  // Sales stats (money comes as JSON numbers)
-  const salesStats = summary.salesStats;
-
   // Calculate totals
   const totalAlerts = (stockAlerts.expiredProducts?.length || 0) +
                      (stockAlerts.lowStockProducts?.length || 0) +
@@ -337,32 +334,6 @@ const DashboardScreen = () => {
         ) : null}
 
         <YStack gap={12} padding={16}>
-          {/* Sales overview */}
-          {salesStats ? (
-            <SectionCard>
-              <SectionTitle icon="stats-chart-outline" title="Sales Overview" />
-              <XStack gap={12} flexWrap="wrap">
-                <StatTile
-                  value={formatMoney(salesStats.totalRevenue)}
-                  label="Net revenue"
-                  valueColor="#FF6B00"
-                />
-                <StatTile
-                  value={formatQty(toNumber(salesStats.totalSales))}
-                  label="Sales"
-                />
-              </XStack>
-              {toNumber(salesStats.totalGrossRevenue) > 0 ? (
-                <XStack justifyContent="space-between">
-                  <Text fontSize={13} color="#6B7280">Gross revenue</Text>
-                  <Text fontSize={13} fontWeight="700" color="#111827">
-                    {formatMoney(salesStats.totalGrossRevenue)}
-                  </Text>
-                </XStack>
-              ) : null}
-            </SectionCard>
-          ) : null}
-
           {/* Real-time notifications */}
           {notifications.length > 0 ? (
             <SectionCard>

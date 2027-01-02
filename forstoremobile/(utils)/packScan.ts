@@ -1,9 +1,11 @@
 import type { SellItem } from './types';
 
-// Scan-to-pack (the website has the same rules). Every unit
-// is scanned with the label of its batch, so one scan proves the item and
-// says which batch it is taken from. A wrong item, a batch this shop does not
-// have, or one too many is refused and never counted.
+// Delivering a sale: for each line the store picks batches of its shop and how
+// many of each. A batch is picked by scanning its label or by hand; picking
+// fills in what is still missing of the order, and the quantity can then be
+// changed. Less than ordered is a partial delivery (the rest stays pending).
+// Never more than ordered, and never more than the shop has of a batch.
+// The website and the store app have the same rules (packScan.ts in both).
 
 /** A batch a line can be filled from (see /barcodes/pack on the server). */
 export interface PackBatch {
@@ -17,8 +19,8 @@ export interface PackBatch {
 /** Batches per sale line id, soonest expiry first. */
 export type PackBatches = Record<string, PackBatch[]>;
 
-/** Scanned units per sale line id, per batch id. */
-export type ScanCounts = Record<string, Record<string, number>>;
+/** Picked quantity per sale line id, per batch id. */
+export type Picks = Record<string, Record<string, number>>;
 
 export type ScanResult =
   | {
@@ -26,12 +28,14 @@ export type ScanResult =
       itemId: string;
       label: string;
       batchNumber: string;
-      scanned: number;
+      quantity: number;
+      picked: number;
       needed: number;
       /** Another batch in this shop that expires sooner */
       sooner: PackBatch | null;
     }
-  | { kind: 'too-many'; label: string; needed: number }
+  | { kind: 'already'; label: string; batchNumber: string; quantity: number }
+  | { kind: 'full'; label: string; batchNumber: string; needed: number }
   | { kind: 'no-stock'; label: string; batchNumber: string; available: number }
   | { kind: 'not-in-order'; code: string };
 
@@ -49,63 +53,142 @@ export const lineLabel = (item: SellItem) =>
     ? `${item.product?.name || 'Item'} (${item.subProduct.name})`
     : item.product?.name || 'Item';
 
-/** Lines still to pack (pending). */
+/** Lines still to deliver (pending). */
 export const packableItems = (items: SellItem[] = []) =>
   items.filter((item) => (item.itemSaleStatus || 'PENDING') === 'PENDING');
 
-/** Units scanned for a line, over all its batches. */
-export const scannedCount = (counts: ScanCounts, itemId: string) =>
-  Object.values(counts[itemId] || {}).reduce((sum, n) => sum + n, 0);
-
-export const isFullyScanned = (item: SellItem, counts: ScanCounts) =>
-  item.quantity > 0 && scannedCount(counts, item.id) === item.quantity;
+/** Units picked for a line, over all its batches. */
+export const pickedCount = (picks: Picks, itemId: string) =>
+  Object.values(picks[itemId] || {}).reduce((sum, n) => sum + n, 0);
 
 const expiryTime = (batch: PackBatch) =>
   batch.expiryDate ? new Date(batch.expiryDate).getTime() : Infinity;
 
-/** Apply one scan. The counts change only when the scan is accepted. */
+/**
+ * What the shop still has of a batch after all picks of this order. Lines of
+ * the same shop share it. Negative: more is picked than the shop has now.
+ */
+const batchLeft = (
+  items: SellItem[],
+  item: SellItem,
+  batch: PackBatch,
+  picks: Picks
+) =>
+  batch.available -
+  packableItems(items)
+    .filter((other) => other.shopId === item.shopId)
+    .reduce((sum, other) => sum + (picks[other.id]?.[batch.batchId] || 0), 0);
+
+/** The batches of a line with the shop's stock and what is picked of each. */
+export const batchStock = (
+  item: SellItem,
+  items: SellItem[],
+  batches: PackBatches,
+  picks: Picks
+) =>
+  (batches[item.id] || []).map((batch) => ({
+    ...batch,
+    picked: picks[item.id]?.[batch.batchId] || 0,
+    left: batchLeft(items, item, batch, picks)
+  }));
+
+/**
+ * Set how many units of a batch a line takes. Lowered to what is allowed;
+ * `limit` says why: the line is full, or the shop has no more.
+ */
+export const setPick = (
+  items: SellItem[],
+  batches: PackBatches,
+  picks: Picks,
+  itemId: string,
+  batchId: string,
+  wanted: number
+): { picks: Picks; quantity: number; limit: 'ordered' | 'stock' | null } => {
+  const item = items.find((i) => i.id === itemId);
+  const batch = (batches[itemId] || []).find((b) => b.batchId === batchId);
+  const { [batchId]: current = 0, ...others } = picks[itemId] || {};
+  const whole = Math.max(0, Math.floor(Number(wanted) || 0));
+  // A batch that is sold out can only be taken off
+  const maxStock =
+    item && batch ? Math.max(0, batchLeft(items, item, batch, picks) + current) : 0;
+  const maxOrdered = item
+    ? Math.max(0, item.quantity - (pickedCount(picks, itemId) - current))
+    : 0;
+  const quantity = Math.min(whole, maxStock, maxOrdered);
+  let limit: 'ordered' | 'stock' | null = null;
+  if (quantity < whole) limit = maxStock < maxOrdered ? 'stock' : 'ordered';
+  return {
+    picks: {
+      ...picks,
+      [itemId]: quantity > 0 ? { ...others, [batchId]: quantity } : others
+    },
+    quantity,
+    limit
+  };
+};
+
+/** Pick a batch for all that is still missing of the line. */
+export const fillPick = (
+  items: SellItem[],
+  batches: PackBatches,
+  picks: Picks,
+  itemId: string,
+  batchId: string
+) => {
+  const needed = items.find((i) => i.id === itemId)?.quantity || 0;
+  const current = picks[itemId]?.[batchId] || 0;
+  return setPick(
+    items,
+    batches,
+    picks,
+    itemId,
+    batchId,
+    needed - pickedCount(picks, itemId) + current
+  );
+};
+
+/** Apply one scan of a batch label: picks that batch for what is missing. */
 export const applyScan = (
   items: SellItem[],
   batches: PackBatches,
-  counts: ScanCounts,
+  picks: Picks,
   rawCode: string
-): { counts: ScanCounts; result: ScanResult } => {
+): { picks: Picks; result: ScanResult } => {
   const code = normalizeCode(rawCode);
-  const pending = packableItems(items);
-  const matches = pending.flatMap((item) => {
+  const matches = packableItems(items).flatMap((item) => {
     const batch = (batches[item.id] || []).find((b) => b.barcode === code);
     return code && batch ? [{ item, batch }] : [];
   });
   if (matches.length === 0) {
-    return { counts, result: { kind: 'not-in-order', code } };
+    return { picks, result: { kind: 'not-in-order', code } };
   }
 
   const open = matches.filter(
-    ({ item }) => scannedCount(counts, item.id) < item.quantity
+    ({ item, batch }) =>
+      !picks[item.id]?.[batch.batchId] &&
+      pickedCount(picks, item.id) < item.quantity
   );
   if (open.length === 0) {
+    const taken = matches.find(
+      ({ item, batch }) => picks[item.id]?.[batch.batchId]
+    );
+    const { item, batch } = taken || matches[0];
+    const line = { label: lineLabel(item), batchNumber: batch.batchNumber };
     return {
-      counts,
-      result: {
-        kind: 'too-many',
-        label: lineLabel(matches[0].item),
-        needed: matches.reduce((sum, { item }) => sum + item.quantity, 0)
-      }
+      picks,
+      result: taken
+        ? { kind: 'already', ...line, quantity: picks[item.id][batch.batchId] }
+        : { kind: 'full', ...line, needed: item.quantity }
     };
   }
 
-  // What the shop still has of a batch after this order's earlier scans
-  const left = (item: SellItem, batch: PackBatch) =>
-    batch.available -
-    pending
-      .filter((other) => other.shopId === item.shopId)
-      .reduce((sum, other) => sum + (counts[other.id]?.[batch.batchId] || 0), 0);
-
-  const hit = open.find(({ item, batch }) => left(item, batch) > 0);
+  const hit = open.find(
+    ({ item, batch }) => batchLeft(items, item, batch, picks) > 0
+  );
   if (!hit) {
     const { item, batch } = open[0];
     return {
-      counts,
+      picks,
       result: {
         kind: 'no-stock',
         label: lineLabel(item),
@@ -118,83 +201,106 @@ export const applyScan = (
   const { item, batch } = hit;
   const sooner =
     batches[item.id].find(
-      (other) => expiryTime(other) < expiryTime(batch) && left(item, other) > 0
+      (other) =>
+        expiryTime(other) < expiryTime(batch) &&
+        batchLeft(items, item, other, picks) > 0
     ) || null;
-  const line = counts[item.id] || {};
-  const next = {
-    ...counts,
-    [item.id]: { ...line, [batch.batchId]: (line[batch.batchId] || 0) + 1 }
-  };
+  const next = fillPick(items, batches, picks, item.id, batch.batchId);
   return {
-    counts: next,
+    picks: next.picks,
     result: {
       kind: 'ok',
       itemId: item.id,
       label: lineLabel(item),
       batchNumber: batch.batchNumber,
-      scanned: scannedCount(next, item.id),
+      quantity: next.quantity,
+      picked: pickedCount(next.picks, item.id),
       needed: item.quantity,
       sooner
     }
   };
 };
 
-/** Take one scanned unit of a batch back out. */
-export const removeScan = (
-  counts: ScanCounts,
-  itemId: string,
-  batchId: string
-): ScanCounts => {
-  const { [batchId]: current = 0, ...others } = counts[itemId] || {};
-  if (current <= 0) return counts;
-  return {
-    ...counts,
-    [itemId]: current > 1 ? { ...others, [batchId]: current - 1 } : others
-  };
-};
-
-/** Total units scanned / needed across the pending lines. */
-export const scanProgress = (items: SellItem[], counts: ScanCounts) => {
+/** Total units picked / ordered across the pending lines. */
+export const pickProgress = (items: SellItem[], picks: Picks) => {
   const lines = packableItems(items);
   const needed = lines.reduce((sum, l) => sum + l.quantity, 0);
-  const scanned = lines.reduce((sum, l) => sum + scannedCount(counts, l.id), 0);
-  return { scanned, needed, complete: needed > 0 && scanned === needed };
+  const picked = lines.reduce((sum, l) => sum + pickedCount(picks, l.id), 0);
+  return { picked, needed, complete: needed > 0 && picked === needed };
 };
 
-/** The batches scanned for a line. */
-export const scannedBatches = (
+/** The batches picked for a line. */
+export const pickedBatches = (
   itemId: string,
   batches: PackBatches,
-  counts: ScanCounts
+  picks: Picks
 ) =>
-  Object.entries(counts[itemId] || {}).map(([batchId, quantity]) => {
-    const batch = (batches[itemId] || []).find((b) => b.batchId === batchId);
-    return {
-      batchId,
-      quantity,
-      batchNumber: batch?.batchNumber || batchId.slice(-6),
-      barcode: batch?.barcode || ''
-    };
-  });
+  Object.entries(picks[itemId] || {}).map(([batchId, quantity]) => ({
+    batchId,
+    quantity,
+    batchNumber:
+      (batches[itemId] || []).find((b) => b.batchId === batchId)?.batchNumber ||
+      batchId.slice(-6)
+  }));
 
-/** What to send for delivery: every fully scanned line with its batches. */
-export const deliveryItemsFor = (
+/** What to send for delivery: every line something is picked for. */
+export const deliveryItemsFor = (items: SellItem[], picks: Picks) =>
+  packableItems(items)
+    .filter((item) => pickedCount(picks, item.id) > 0)
+    .map((item) => ({
+      itemId: item.id,
+      batches: Object.entries(picks[item.id]).map(([batchId, quantity]) => ({
+        batchId,
+        quantity
+      }))
+    }));
+
+/**
+ * Batches picked for more than the shop has now (the stock can change after
+ * picking). `known` names a batch that is sold out and so no longer listed.
+ */
+export const overStock = (
   items: SellItem[],
   batches: PackBatches,
-  counts: ScanCounts
-) =>
-  packableItems(items)
-    .filter((item) => isFullyScanned(item, counts))
-    .map((item) => {
-      const scanned = scannedBatches(item.id, batches, counts);
-      return {
-        itemId: item.id,
-        batches: scanned.map(({ batchId, quantity }) => ({ batchId, quantity })),
-        scannedCodes: scanned.flatMap(({ barcode, quantity }) =>
-          Array<string>(quantity).fill(barcode)
-        )
+  picks: Picks,
+  known: PackBatches = batches
+) => {
+  const wanted = new Map<
+    string,
+    { label: string; batchNumber: string; picked: number; available: number }
+  >();
+  packableItems(items).forEach((item) =>
+    Object.entries(picks[item.id] || {}).forEach(([batchId, quantity]) => {
+      const byId = (b: PackBatch) => b.batchId === batchId;
+      const now = (batches[item.id] || []).find(byId);
+      const key = `${item.shopId}:${batchId}`;
+      const row = wanted.get(key) || {
+        label: lineLabel(item),
+        batchNumber:
+          (now || (known[item.id] || []).find(byId))?.batchNumber ||
+          batchId.slice(-6),
+        picked: 0,
+        available: now?.available || 0
       };
-    });
+      wanted.set(key, { ...row, picked: row.picked + quantity });
+    })
+  );
+  return [...wanted.values()].filter((row) => row.picked > row.available);
+};
+
+/** Lower the picks to what the shop has now. */
+export const fitToStock = (
+  items: SellItem[],
+  batches: PackBatches,
+  picks: Picks
+): Picks =>
+  packableItems(items).reduce<Picks>((fitted, item) => {
+    return Object.entries(picks[item.id] || {}).reduce<Picks>(
+      (acc, [batchId, quantity]) =>
+        setPick(items, batches, acc, item.id, batchId, quantity).picks,
+      fitted
+    );
+  }, {});
 
 /** Message for a barcode that matches no line of the order. */
 export const refusedMessage = (
@@ -222,7 +328,7 @@ export const refusedMessage = (
   if (!found.batch) {
     return {
       title: 'OLD LABEL',
-      detail: `This label does not say which batch it is. Scan the batch label of ${name}.`
+      detail: `This label does not say which batch it is. Choose the batch of ${name} by hand.`
     };
   }
   return {

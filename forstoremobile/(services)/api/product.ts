@@ -1,5 +1,5 @@
 // Import React Query hooks
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import api from "@/(utils)/config";
 import { useState } from 'react';
 
@@ -155,38 +155,11 @@ export const getAllProductsWithStock = async (): Promise<GetAllProductsResponse>
   }
 };
 
-// API function to toggle product active status
-export const toggleProductActiveStatus = async (productId: string): Promise<{ success: boolean; message: string }> => {
-  try {
-    const response = await api.put(`/products/${productId}/toggle-active`);
-    return {
-      success: true,
-      message: response.data.message || "Product status updated successfully"
-    };
-  } catch (error: any) {
-    throw new Error(
-      error.response?.data?.message || "Failed to toggle product active status"
-    );
-  }
-};
-
 // React Query hooks
 export const useProductsQuery = () => {
   return useQuery({
     queryKey: ['products'],
     queryFn: getAllProductsWithStock,
-  });
-};
-
-export const useToggleProductActiveMutation = () => {
-  const queryClient = useQueryClient();
-  
-  return useMutation({
-    mutationFn: toggleProductActiveStatus,
-    onSuccess: () => {
-      // Invalidate and refetch products query when mutation succeeds
-      queryClient.invalidateQueries({ queryKey: ['products'] });
-    },
   });
 };
 

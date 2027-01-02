@@ -326,8 +326,6 @@ export interface DeliveryData {
 export interface DeliveryItem {
   itemId: string;
   batches: BatchAssignment[];
-  // The batch barcode of every unit scanned while packing
-  scannedCodes?: string[];
 }
 
 export interface BatchAssignment {

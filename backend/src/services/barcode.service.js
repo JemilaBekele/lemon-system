@@ -485,11 +485,6 @@ const listLabelItems = async ({
   };
 };
 
-const itemLabel = (item) =>
-  item.subProduct?.name
-    ? `${item.product?.name || 'Item'} (${item.subProduct.name})`
-    : item.product?.name || 'Item';
-
 /**
  * For packing a sale: the batches each pending line can be filled from (its
  * product and variant, in stock in its shop), soonest expiry first.
@@ -550,65 +545,6 @@ const listPackBatches = async (sellId) => {
   );
 };
 
-/**
- * Every sale is packed by scanning batch labels: each unit delivered must
- * have been scanned with the barcode of the batch it is taken from. Throws a
- * 400 naming the first problem. `sellItems` must include product and
- * subProduct.
- */
-const verifyDeliveryScans = async (deliveryItems, sellItems) => {
-  const batchIds = deliveryItems.flatMap((item) =>
-    (item.batches || []).map((batch) => batch.batchId).filter(Boolean),
-  );
-  const batches = await prisma.productBatch.findMany({
-    where: { id: { in: [...new Set(batchIds)] } },
-    select: { id: true, batchNumber: true, barcode: true },
-  });
-  const batchById = new Map(batches.map((batch) => [batch.id, batch]));
-
-  deliveryItems.forEach((deliveryItem) => {
-    const item = sellItems.find((s) => s.id === deliveryItem.itemId);
-    if (!item) return; // the delivery code reports unknown items itself
-    const label = itemLabel(item);
-
-    const scans = new Map();
-    (Array.isArray(deliveryItem.scannedCodes)
-      ? deliveryItem.scannedCodes
-      : []
-    ).forEach((raw) => {
-      const code = normalizeBarcode(raw);
-      scans.set(code, (scans.get(code) || 0) + 1);
-    });
-
-    (deliveryItem.batches || []).forEach(({ batchId, quantity }) => {
-      const batch = batchById.get(batchId);
-      if (!batch) return; // reported by the delivery code
-      if (!batch.barcode) {
-        throw new ApiError(
-          httpStatus.BAD_REQUEST,
-          `Batch ${batch.batchNumber} of ${label} has no barcode yet. Print its label before packing.`,
-        );
-      }
-      const scanned = scans.get(batch.barcode) || 0;
-      scans.delete(batch.barcode);
-      if (scanned !== Number(quantity)) {
-        throw new ApiError(
-          httpStatus.BAD_REQUEST,
-          `Scan check: ${label}, batch ${batch.batchNumber} needs ${quantity} scanned, ${scanned} scanned. Scan the batch label of every unit (update the app if it still asks you to choose the batch).`,
-        );
-      }
-    });
-
-    if (scans.size > 0) {
-      const [code] = scans.keys();
-      throw new ApiError(
-        httpStatus.BAD_REQUEST,
-        `Wrong label scanned for ${label} (barcode ${code}). Scan the batch label of the right item.`,
-      );
-    }
-  });
-};
-
 module.exports = {
   ean13CheckDigit,
   isValidEan13,
@@ -623,5 +559,4 @@ module.exports = {
   setBarcode,
   listLabelItems,
   listPackBatches,
-  verifyDeliveryScans,
 };

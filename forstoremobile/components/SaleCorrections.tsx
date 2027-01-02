@@ -13,6 +13,7 @@ import {
   TouchableWithoutFeedback,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   approveSaleCorrection,
@@ -125,6 +126,7 @@ export default function SaleCorrections({
   onChanged?: () => void; // the sale's totals change after an approval
 }) {
   const queryClient = useQueryClient();
+  const insets = useSafeAreaInsets();
   const [approving, setApproving] = useState<SellStockCorrection | null>(null);
   const [ticked, setTicked] = useState<string[]>([]);
 
@@ -138,7 +140,7 @@ export default function SaleCorrections({
     queryClient.invalidateQueries({ queryKey: ['saleCorrections', sellId] });
     queryClient.invalidateQueries({ queryKey: ['sell', sellId] });
     queryClient.invalidateQueries({ queryKey: ['sells'] });
-    queryClient.invalidateQueries({ queryKey: ['availableBatches'] });
+    queryClient.invalidateQueries({ queryKey: ['packBatches', sellId] });
     onChanged?.();
   };
 
@@ -327,6 +329,7 @@ export default function SaleCorrections({
                 borderTopLeftRadius={20}
                 borderTopRightRadius={20}
                 padding={16}
+                paddingBottom={16 + insets.bottom}
                 gap={12}
                 maxHeight="85%"
               >

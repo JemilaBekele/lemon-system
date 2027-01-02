@@ -22,6 +22,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/(utils)/config';
 import type { GetAllSellsUserParams, Sell, SellItem, SellItemBatch } from '@/(utils)/types';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getAllSellsUser } from '@/(services)/api/sell';
 import { formatMoney } from '@/(utils)/format';
 
@@ -786,6 +787,7 @@ const SellDetailModal = ({
   visible: boolean;
   onClose: () => void;
 }) => {
+  const insets = useSafeAreaInsets();
   const getStatusText = (status: string) => {
     switch (status) {
       case 'DELIVERED': return 'Delivered';
@@ -838,6 +840,7 @@ const SellDetailModal = ({
           borderTopLeftRadius={20}
           borderTopRightRadius={20}
           padding={16}
+          paddingBottom={16 + insets.bottom}
           maxHeight="85%"
         >
           <ScrollView showsVerticalScrollIndicator={false}>

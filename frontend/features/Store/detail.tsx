@@ -58,10 +58,13 @@ import { AlertModal } from '@/components/modal/alert-modal';
 import ScanPackPanel from './ScanPackPanel';
 import {
   deliveryItemsFor,
-  scannedBatches,
-  scannedCount,
+  fitToStock,
+  overStock,
+  pickProgress,
+  pickedBatches,
+  pickedCount,
   type PackBatches,
-  type ScanCounts
+  type Picks
 } from '@/lib/packScan';
 import { getPackBatches } from '@/service/barcode';
 import {
@@ -115,9 +118,9 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
   const [deliveryDialog, setDeliveryDialog] = useState(false);
   const [unlockDialog, setUnlockDialog] = useState(false);
 
-  // Packing: the batches each line can come from, and the units scanned
+  // The batches each line can be delivered from, and the quantity picked of each
   const [packBatches, setPackBatches] = useState<PackBatches>({});
-  const [scanCounts, setScanCounts] = useState<ScanCounts>({});
+  const [picks, setPicks] = useState<Picks>({});
 
   // Stock correction state
   const [open, setOpen] = useState(false);
@@ -747,12 +750,38 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
     `;
   };
 
-  // Lines whose every unit is scanned, with the batches they are taken from
-  const itemsToDeliver = deliveryItemsFor(
-    getEditableItems(),
-    packBatches,
-    scanCounts
-  );
+  const itemsToDeliver = deliveryItemsFor(getEditableItems(), picks);
+
+  // The stock may have changed since the batches were picked: never submit
+  // more of a batch than the shop has now (the server refuses it too)
+  const openDeliveryDialog = async () => {
+    if (actionLockRef.current) return;
+    actionLockRef.current = true;
+    setUpdating(true);
+    try {
+      const items = getEditableItems();
+      const fresh = await reloadPackBatches();
+      const over = overStock(items, fresh, picks, packBatches);
+      if (over.length > 0) {
+        setPicks(fitToStock(items, fresh, picks));
+        toast.error(
+          `Not enough stock in the shop: ${over
+            .map(
+              (b) =>
+                `${b.label}, batch ${b.batchNumber}: ${b.picked} chosen, only ${b.available} left`
+            )
+            .join('; ')}. The quantities were lowered, please check them.`
+        );
+        return;
+      }
+      setDeliveryDialog(true);
+    } catch {
+      toast.error('Could not check the stock. Try again.');
+    } finally {
+      actionLockRef.current = false;
+      setUpdating(false);
+    }
+  };
 
   const confirmDelivery = async () => {
     if (!id || itemsToDeliver.length === 0) return;
@@ -766,7 +795,7 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
       });
       setSale(updatedSale);
       toast.success(`Sale delivered successfully`);
-      setScanCounts({});
+      setPicks({});
       setRefreshTrigger((prev) => prev + 1);
     } catch (error: any) {
       toast.error(error.response?.data?.message || 'Failed to deliver sale');
@@ -866,7 +895,7 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
   };
 
   const getAssignedBatches = (itemId: string) =>
-    scannedBatches(itemId, packBatches, scanCounts);
+    pickedBatches(itemId, packBatches, picks);
 
   const getProductName = (item: ISellItem): string => {
     return item.product?.name || 'Unknown Product';
@@ -906,13 +935,7 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
     SaleStatus.APPROVED,
     SaleStatus.PARTIALLY_DELIVERED
   ].includes(allSaleItems.saleStatus);
-  const scannedAny = editableItems.some(
-    (item) => scannedCount(scanCounts, item.id) > 0
-  );
-  const partlyScanned = editableItems.filter((item) => {
-    const scanned = scannedCount(scanCounts, item.id);
-    return scanned > 0 && scanned < item.quantity;
-  });
+  const progress = pickProgress(editableItems, picks);
 
   const getStatusVariant = (
     status: SaleStatus
@@ -1124,7 +1147,13 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
                     const assignments = getAssignedBatches(itemId);
                     return (
                       <div key={itemId} className='text-sm'>
-                        <p className='font-medium'>{item?.product?.name}</p>
+                        <p className='font-medium'>
+                          {item?.product?.name}
+                          {item?.subProduct?.name
+                            ? ` (${item.subProduct.name})`
+                            : ''}
+                          : {pickedCount(picks, itemId)} of {item?.quantity}
+                        </p>
                         <p className='text-muted-foreground'>
                           {assignments
                             .map((a) => `${a.batchNumber}: ${a.quantity}`)
@@ -1133,6 +1162,12 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
                       </div>
                     );
                   })}
+                  {!progress.complete && (
+                    <p className='mt-2 text-sm font-semibold text-amber-700 dark:text-amber-400'>
+                      Partial delivery: {progress.needed - progress.picked}{' '}
+                      units stay pending
+                    </p>
+                  )}
                 </div>
               )}
             </AlertDialogDescription>
@@ -1324,8 +1359,9 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
                     items={editableItems}
                     batches={packBatches}
                     reloadBatches={reloadPackBatches}
-                    counts={scanCounts}
-                    onCountsChange={setScanCounts}
+                    picks={picks}
+                    onPicksChange={setPicks}
+                    disabled={updating}
                   />
                 )}
               {isDeliverable && itemsToDeliver.length > 0 && (
@@ -1333,7 +1369,7 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
                   <CardHeader className='pb-3'>
                     <CardTitle className='flex items-center gap-2 text-xl font-bold text-green-800 dark:text-green-300'>
                       <Truck className='h-5 w-5' />
-                      Deliver Scanned Items
+                      Deliver Chosen Items
                     </CardTitle>
                   </CardHeader>
 
@@ -1341,15 +1377,16 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
                     <div className='flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center'>
                       <div className='space-y-2'>
                         <p className='font-medium text-green-700 dark:text-green-400'>
-                          {itemsToDeliver.length} item(s) fully scanned
+                          {progress.picked} of {progress.needed} units chosen
                         </p>
 
-                        {partlyScanned.length > 0 && (
+                        {!progress.complete && (
                           <div className='flex items-center gap-2 text-sm text-amber-600 dark:text-amber-400'>
                             <AlertTriangle className='h-4 w-4' />
                             <span>
-                              {partlyScanned.length} item(s) only partly scanned:
-                              they stay pending
+                              Partial delivery:{' '}
+                              {progress.needed - progress.picked} units stay
+                              pending
                             </span>
                           </div>
                         )}
@@ -1357,14 +1394,14 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
 
                       <div className='flex flex-col gap-2 sm:flex-row'>
                         <Button
-                          onClick={() => setDeliveryDialog(true)}
+                          onClick={openDeliveryDialog}
                           disabled={updating}
                           variant='default'
                           className='bg-green-600 hover:bg-green-700 dark:bg-green-700 dark:hover:bg-green-800'
                           size='xxl'
                         >
                           <Truck className='mr-2 h-10 w-5' />
-                          Deliver Scanned ({itemsToDeliver.length})
+                          Deliver ({progress.picked} units)
                         </Button>
                       </div>
                     </div>
@@ -1379,15 +1416,15 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
                       <Truck className='h-5 w-5 text-green-600' />
                       Your Shop Items - Ready for Delivery
                     </h3>
-                    {scannedAny && (
+                    {progress.picked > 0 && (
                       <Button
                         variant='destructive'
                         size='sm'
-                        onClick={() => setScanCounts({})}
+                        onClick={() => setPicks({})}
                         disabled={updating}
                       >
                         <Trash2 className='mr-1 h-3 w-3' />
-                        Clear all scans
+                        Clear all
                       </Button>
                     )}
                   </div>
@@ -1396,7 +1433,7 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
                       <TableRow>
                         <TableHead>Product</TableHead>
                         <TableHead className='whitespace-nowrap text-xs md:text-sm'>SubProduct</TableHead>
-                        <TableHead>Batch (from scan)</TableHead>
+                        <TableHead>Batch</TableHead>
                         <TableHead>Shop</TableHead>
                         <TableHead>Unit</TableHead>
                         <TableHead>Quantity</TableHead>
@@ -1408,7 +1445,7 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
                     <TableBody>
                       {editableItems.map((item: ISellItem) => {
                         const assignedBatches = getAssignedBatches(item.id);
-                        const totalAssigned = scannedCount(scanCounts, item.id);
+                        const totalAssigned = pickedCount(picks, item.id);
                         const isFullyAssigned = totalAssigned === item.quantity;
 
                         const existingBatches = item.batches ?? [];
@@ -1492,12 +1529,12 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
                                           : 'text-amber-600 dark:text-amber-400'
                                       } `}
                                     >
-                                      {totalAssigned}/{item.quantity} scanned
+                                      {totalAssigned}/{item.quantity} chosen
                                     </div>
                                   </>
                                 ) : (
                                   <span className='text-muted-foreground text-sm'>
-                                    Not scanned yet
+                                    Not chosen yet
                                   </span>
                                 )}
                                 {assignedBatches.length > 0 && (
@@ -1505,7 +1542,7 @@ const StoreSaleDetailPage: React.FC<SaleViewProps> = ({ id }) => {
                                     size='sm'
                                     variant='ghost'
                                     className='mt-1 h-6 px-2 text-xs text-red-600 hover:text-red-700 hover:bg-red-50'
-                                    onClick={() => setScanCounts((prev) => ({ ...prev, [item.id]: {} }))}
+                                    onClick={() => setPicks((prev) => ({ ...prev, [item.id]: {} }))}
                                     disabled={updating}
                                   >
                                     <Trash2 className='mr-1 h-3 w-3' />

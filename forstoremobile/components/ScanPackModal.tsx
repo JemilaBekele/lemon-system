@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
   View,
   Text,
@@ -19,15 +20,14 @@ import {
   formatExpiry,
   lineLabel,
   packableItems,
+  pickProgress,
+  pickedCount,
   refusedMessage,
-  removeScan,
-  scannedBatches,
-  scannedCount,
-  scanProgress,
   type PackBatches,
-  type ScanCounts,
+  type Picks,
 } from '@/(utils)/packScan';
 import { lookupBarcode } from '@/(services)/api/barcode';
+import BatchPicker from '@/components/BatchPicker';
 
 // expo-camera is a native module: a build made before it was added doesn't
 // have it, so load it defensively and fall back to the hardware scanner.
@@ -83,8 +83,8 @@ interface Props {
   batches: PackBatches;
   /** Load the batches again (stock may have just arrived) */
   reloadBatches: () => Promise<PackBatches>;
-  counts: ScanCounts;
-  onCountsChange: (counts: ScanCounts) => void;
+  picks: Picks;
+  onPicksChange: (picks: Picks) => void;
   orderLabel?: string;
 }
 
@@ -94,8 +94,8 @@ export default function ScanPackModal({
   items,
   batches,
   reloadBatches,
-  counts,
-  onCountsChange,
+  picks,
+  onPicksChange,
   orderLabel,
 }: Props) {
   const insets = useSafeAreaInsets();
@@ -104,9 +104,9 @@ export default function ScanPackModal({
   const [useCamera, setUseCamera] = useState(!!CameraModule);
   const inputRef = useRef<TextInput>(null);
   const lastSeen = useRef<Record<string, number>>({});
-  // Latest counts for scans that arrive before a re-render
-  const countsRef = useRef(counts);
-  countsRef.current = counts;
+  // Latest picks for scans that arrive before a re-render
+  const picksRef = useRef(picks);
+  picksRef.current = picks;
 
   const [permission, requestPermission] = useCameraPermissionsSafe();
 
@@ -119,15 +119,15 @@ export default function ScanPackModal({
   }, [visible]);
 
   const lines = packableItems(items);
-  const progress = scanProgress(items, counts);
+  const progress = pickProgress(items, picks);
 
   const handleCode = async (raw: string) => {
     const code = String(raw ?? '').trim();
     if (!code) return;
-    let { counts: next, result } = applyScan(
+    let { picks: next, result } = applyScan(
       items,
       batches,
-      countsRef.current,
+      picksRef.current,
       code
     );
     if (result.kind === 'not-in-order' || result.kind === 'no-stock') {
@@ -135,10 +135,10 @@ export default function ScanPackModal({
       setFeedback({ tone: 'warn', title: 'Checking the barcode…' });
       try {
         const fresh = await reloadBatches();
-        ({ counts: next, result } = applyScan(
+        ({ picks: next, result } = applyScan(
           items,
           fresh,
-          countsRef.current,
+          picksRef.current,
           code
         ));
       } catch {
@@ -146,14 +146,14 @@ export default function ScanPackModal({
       }
     }
     if (result.kind === 'ok') {
-      countsRef.current = next;
-      onCountsChange(next);
+      picksRef.current = next;
+      onPicksChange(next);
       Haptics.notificationAsync(
         result.sooner
           ? Haptics.NotificationFeedbackType.Warning
           : Haptics.NotificationFeedbackType.Success,
       ).catch(() => {});
-      const progress = `Batch ${result.batchNumber} · ${result.scanned} of ${result.needed} scanned`;
+      const progress = `Batch ${result.batchNumber}: ${result.quantity} of ${result.needed}. Change the quantity below if needed`;
       setFeedback(
         result.sooner
           ? {
@@ -165,14 +165,22 @@ export default function ScanPackModal({
       );
       return;
     }
-    // Refused: never counted
+    if (result.kind === 'already') {
+      setFeedback({
+        tone: 'ok',
+        title: `✓ ${result.label}`,
+        detail: `Batch ${result.batchNumber} is already chosen: ${result.quantity}. Change the quantity below if needed.`
+      });
+      return;
+    }
+    // Refused: nothing is picked
     Vibration.vibrate(Platform.OS === 'android' ? [0, 400, 150, 400] : 400);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-    if (result.kind === 'too-many') {
+    if (result.kind === 'full') {
       setFeedback({
         tone: 'bad',
-        title: 'Too many',
-        detail: `All ${result.needed} of ${result.label} are already scanned. Do not pack this one.`
+        title: 'Already full',
+        detail: `All ${result.needed} of ${result.label} are chosen. To use batch ${result.batchNumber}, lower another batch first.`
       });
       return;
     }
@@ -213,28 +221,25 @@ export default function ScanPackModal({
     inputRef.current?.focus();
   };
 
-  const removeOne = (itemId: string, batchId: string) => {
-    const next = removeScan(countsRef.current, itemId, batchId);
-    countsRef.current = next;
-    onCountsChange(next);
-  };
-
   const CameraView = CameraModule?.CameraView;
   const cameraReady = useCamera && CameraView && permission?.granted;
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={[styles.root, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8 }]}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={[styles.root, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8 }]}
+      >
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
             <Text style={styles.title}>Scan items</Text>
             <Text style={styles.sub}>
               {orderLabel ? `${orderLabel} · ` : ''}
-              {progress.scanned} of {progress.needed} scanned
+              {progress.picked} of {progress.needed} chosen
             </Text>
           </View>
           <Pressable onPress={onClose} style={styles.doneBtn}>
-            <Text style={styles.doneText}>{progress.complete ? 'Done' : 'Close'}</Text>
+            <Text style={styles.doneText}>Done</Text>
           </Pressable>
         </View>
 
@@ -312,12 +317,13 @@ export default function ScanPackModal({
         ) : null}
 
         {/* Lines */}
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 8, paddingBottom: 8 }}>
+        <ScrollView
+          style={{ flex: 1 }}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ gap: 8, paddingBottom: 8 }}>
           {lines.map((item) => {
-            const scanned = scannedCount(counts, item.id);
-            const done = scanned >= item.quantity;
-            const available = batches[item.id] || [];
-            const picked = scannedBatches(item.id, batches, counts);
+            const picked = pickedCount(picks, item.id);
+            const done = picked >= item.quantity;
             return (
               <View key={item.id} style={[styles.line, done && { borderColor: C.ok }]}>
                 <Ionicons
@@ -329,37 +335,22 @@ export default function ScanPackModal({
                   <Text style={styles.lineName} numberOfLines={2}>
                     {lineLabel(item)}
                   </Text>
-                  {picked.length > 0 ? (
-                    picked.map((batch) => (
-                      <View key={batch.batchId} style={styles.batchRow}>
-                        <Text style={styles.lineSub}>
-                          Batch {batch.batchNumber} × {batch.quantity}
-                        </Text>
-                        <Pressable
-                          onPress={() => removeOne(item.id, batch.batchId)}
-                          hitSlop={8}
-                          accessibilityLabel={`Remove one scan of batch ${batch.batchNumber}`}
-                        >
-                          <Ionicons name="remove-circle-outline" size={20} color={C.muted} />
-                        </Pressable>
-                      </View>
-                    ))
-                  ) : (
-                    <Text style={[styles.lineSub, available.length === 0 && { color: C.bad }]}>
-                      {available.length > 0
-                        ? `Take first: batch ${available[0].batchNumber} (${formatExpiry(available[0].expiryDate)})`
-                        : 'No stock of this item in the shop'}
-                    </Text>
-                  )}
+                  <BatchPicker
+                    item={item}
+                    items={items}
+                    batches={batches}
+                    picks={picks}
+                    onPicksChange={onPicksChange}
+                  />
                 </View>
                 <Text style={[styles.count, done && { color: C.ok }]}>
-                  {scanned}/{item.quantity}
+                  {picked}/{item.quantity}
                 </Text>
               </View>
             );
           })}
         </ScrollView>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -412,7 +403,5 @@ const styles = StyleSheet.create({
     padding: 12,
   },
   lineName: { fontSize: 14, fontWeight: '700', color: C.text },
-  batchRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  lineSub: { fontSize: 12, color: C.muted, marginTop: 2 },
   count: { fontSize: 16, fontWeight: '800', color: C.text, minWidth: 44, textAlign: 'right' },
 });

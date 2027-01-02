@@ -17,16 +17,15 @@ import {
   Input,
   Fieldset,
   Label,
-  Switch,
   Progress,
 } from 'tamagui';
 import { useFocusEffect } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
 // Import React Query hooks and types
 import {
   useProductsQuery,
-  useToggleProductActiveMutation,
   selectProductsLoading,
   selectProductsError,
   selectUserAccessibleShops,
@@ -989,14 +988,13 @@ const ProductDetailModal = ({
   product,
   visible,
   onClose,
-  onToggleActive,
 }: {
   product: Product | null;
   visible: boolean;
   onClose: () => void;
   shops: Shop[];
-  onToggleActive: (productId: string) => void;
 }) => {
+  const insets = useSafeAreaInsets();
   if (!product) return null;
 
   const totalStock = product.stockSummary?.totalStock || 0;
@@ -1023,6 +1021,7 @@ const ProductDetailModal = ({
           borderTopLeftRadius={20}
           borderTopRightRadius={20}
           padding={16}
+          paddingBottom={16 + insets.bottom}
           maxHeight="85%"
         >
           <ScrollView showsVerticalScrollIndicator={false}>
@@ -1062,20 +1061,9 @@ const ProductDetailModal = ({
                     </InfoRow>
                   ) : null}
                   <InfoRow label="Status">
-                    <XStack alignItems="center" gap={8}>
-                      <Pill tone={product.isActive ? 'green' : 'red'}>
-                        {product.isActive ? 'Active' : 'Inactive'}
-                      </Pill>
-                      <Switch
-                        size="$2"
-                        checked={product.isActive}
-                        onCheckedChange={() => onToggleActive(product.id)}
-                        backgroundColor={product.isActive ? C.accent : '#D1D5DB'}
-                        borderWidth={0}
-                      >
-                        <Switch.Thumb backgroundColor="white" />
-                      </Switch>
-                    </XStack>
+                    <Pill tone={product.isActive ? 'green' : 'red'}>
+                      {product.isActive ? 'Active' : 'Inactive'}
+                    </Pill>
                   </InfoRow>
                   <InfoRow label="Sell Price">
                     <Text color={C.accent} fontWeight="800" fontSize={16}>
@@ -1215,7 +1203,6 @@ const getShopNameById = (shopId: string, shops: Shop[]): string => {
 export default function ProductsScreen() {
   // React Query hooks - NO FILTERS PASSED TO BACKEND
   const { data, isLoading, isFetching, error, refetch } = useProductsQuery();
-  const toggleProductMutation = useToggleProductActiveMutation();
 
   // Local state for filters and sort
   const [refreshing, setRefreshing] = useState(false);
@@ -1407,10 +1394,6 @@ export default function ProductsScreen() {
   const handleViewDetails = (product: Product) => {
     setSelectedProduct(product);
     setShowDetailModal(true);
-  };
-
-  const handleToggleActive = (productId: string) => {
-    toggleProductMutation.mutate(productId);
   };
 
   // Update search filter when search query changes
@@ -1692,7 +1675,6 @@ export default function ProductsScreen() {
           setSelectedProduct(null);
         }}
         shops={shops}
-        onToggleActive={handleToggleActive}
       />
     </YStack>
   );

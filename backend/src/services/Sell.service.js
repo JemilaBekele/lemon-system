@@ -5,7 +5,6 @@ const ApiError = require('../utils/ApiError');
 const prisma = require('./prisma');
 const { runStockTransaction } = require('../utils/stockTransaction');
 const { assertLinesHaveSubProduct } = require('../utils/batchSubProduct');
-const { verifyDeliveryScans } = require('./barcode.service');
 const {
   getAccessibleLocations,
   getShopNotificationRecipients,
@@ -1686,6 +1685,17 @@ const deleteSell = async (id, userId) => {
   return { message: 'Sale deleted successfully with stock reversal' };
 };
 
+const deliveredQuantity = (deliveryItem) =>
+  (Array.isArray(deliveryItem.batches) ? deliveryItem.batches : []).reduce(
+    (sum, batch) => sum + batch.quantity,
+    0,
+  );
+
+/**
+ * Deliver lines of a sale from the chosen shop batches. A line can be filled
+ * from several batches, and with less than was ordered: the rest stays
+ * pending for a later delivery.
+ */
 const completeSaleDelivery = async (saleId, deliveryData, userId) => {
   const sell = await getSellById(saleId);
 
@@ -1721,11 +1731,6 @@ const completeSaleDelivery = async (saleId, deliveryData, userId) => {
     );
   }
 
-  // Every sale is packed by scanning (online orders and shop sales): each
-  // unit must have been scanned with the label of the batch it is taken from,
-  // so a wrong item or a wrong batch can't go out by mistake
-  await verifyDeliveryScans(deliveryData.items, sell.items);
-
   return runStockTransaction(async (tx) => {
     // Compare-and-set on the sale row first: re-checks the status atomically
     // and locks the row, so a concurrent cancel/status change cannot slip in.
@@ -1740,7 +1745,7 @@ const completeSaleDelivery = async (saleId, deliveryData, userId) => {
       );
     }
     const units = deliveryData.items.reduce(
-      (sum, i) => sum + (i.scannedCodes ? i.scannedCodes.length : 0),
+      (sum, i) => sum + deliveredQuantity(i),
       0,
     );
     const orderRef =
@@ -1749,7 +1754,7 @@ const completeSaleDelivery = async (saleId, deliveryData, userId) => {
         : `sale ${sell.invoiceNo}`;
     await tx.log.create({
       data: {
-        action: `Packed ${orderRef} by scan: ${deliveryData.items.length} line(s), ${units} unit(s) scanned`,
+        action: `Packed ${orderRef}: ${deliveryData.items.length} line(s), ${units} unit(s)`,
         userId,
       },
     });
@@ -1847,15 +1852,12 @@ const completeSaleDelivery = async (saleId, deliveryData, userId) => {
         seenBatchIds.add(batch.batchId);
       });
 
-      // Validate total batch quantities match item quantity
-      const totalBatchQuantity = deliveryItem.batches.reduce(
-        (sum, batch) => sum + batch.quantity,
-        0,
-      );
-      if (totalBatchQuantity !== sellItem.quantity) {
+      // Less than ordered is a partial delivery; more is never allowed
+      const totalBatchQuantity = deliveredQuantity(deliveryItem);
+      if (totalBatchQuantity > sellItem.quantity) {
         throw new ApiError(
           httpStatus.BAD_REQUEST,
-          `Item ${sellItem.id}: Total batch quantities (${totalBatchQuantity}) do not match item quantity (${sellItem.quantity})`,
+          `Cannot deliver ${totalBatchQuantity}: only ${sellItem.quantity} of this item are still to be delivered`,
         );
       }
     });
@@ -1864,20 +1866,56 @@ const completeSaleDelivery = async (saleId, deliveryData, userId) => {
     // two concurrent deliveries of the same line cannot both deduct stock
     // eslint-disable-next-line no-restricted-syntax
     for (const deliveryItem of deliveryData.items) {
+      const sellItem = sellItemsToDeliver.find(
+        (item) => item.id === deliveryItem.itemId,
+      );
+      const delivered = deliveredQuantity(deliveryItem);
+      const remaining = sellItem.quantity - delivered;
+      // Both parts add up to the line's price, to the cent
+      const deliveredPrice =
+        remaining > 0
+          ? Math.round(
+              (sellItem.totalPrice * delivered * 100) / sellItem.quantity,
+            ) / 100
+          : sellItem.totalPrice;
       // eslint-disable-next-line no-await-in-loop
       const flipped = await tx.sellItem.updateMany({
         where: {
           id: deliveryItem.itemId,
           sellId: saleId,
           itemSaleStatus: 'PENDING',
+          quantity: sellItem.quantity,
         },
-        data: { itemSaleStatus: 'DELIVERED' },
+        data: {
+          itemSaleStatus: 'DELIVERED',
+          quantity: delivered,
+          totalPrice: deliveredPrice,
+        },
       });
       if (flipped.count !== 1) {
         throw new ApiError(
           httpStatus.BAD_REQUEST,
           `Item ${deliveryItem.itemId} already delivered`,
         );
+      }
+      // Partial delivery: the rest stays on the sale as its own pending line,
+      // so delivered lines, reserved stock, returns and reports stay exact
+      if (remaining > 0) {
+        // eslint-disable-next-line no-await-in-loop
+        await tx.sellItem.create({
+          data: {
+            sellId: saleId,
+            productId: sellItem.productId,
+            subProductId: sellItem.subProductId,
+            shopId: sellItem.shopId,
+            unitOfMeasureId: sellItem.unitOfMeasureId,
+            itemSaleStatus: 'PENDING',
+            quantity: remaining,
+            unitPrice: sellItem.unitPrice,
+            totalPrice:
+              Math.round((sellItem.totalPrice - deliveredPrice) * 100) / 100,
+          },
+        });
       }
     }
 
@@ -1892,7 +1930,12 @@ const completeSaleDelivery = async (saleId, deliveryData, userId) => {
     ];
     const productBatches = await tx.productBatch.findMany({
       where: { id: { in: batchIds } },
-      select: { id: true, productId: true, subProductId: true },
+      select: {
+        id: true,
+        batchNumber: true,
+        productId: true,
+        subProductId: true,
+      },
     });
     const productBatchMap = productBatches.reduce((acc, batch) => {
       acc[batch.id] = batch;
@@ -1965,7 +2008,9 @@ const completeSaleDelivery = async (saleId, deliveryData, userId) => {
           });
           throw new ApiError(
             httpStatus.BAD_REQUEST,
-            `Insufficient stock for batch ${batch.batchId}: available ${
+            `Insufficient stock for batch ${
+              productBatchMap[batch.batchId].batchNumber
+            }: available ${
               current ? current.quantity : 0
             }, requested ${quantityToUse}`,
           );
@@ -2011,7 +2056,7 @@ const completeSaleDelivery = async (saleId, deliveryData, userId) => {
         previousStatus: sellItem.itemSaleStatus,
         newStatus: 'DELIVERED',
         batchCount: deliveryItem.batches.length,
-        totalQuantity: sellItem.quantity,
+        totalQuantity: deliveredQuantity(deliveryItem),
       };
     });
 

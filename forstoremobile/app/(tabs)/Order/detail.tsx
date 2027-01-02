@@ -11,7 +11,9 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Alert,
+  KeyboardAvoidingView,
   Modal as RNModal,
+  Platform,
   View,
   TouchableWithoutFeedback,
 } from 'react-native';
@@ -26,17 +28,17 @@ import { formatMoney } from '@/(utils)/format';
 import AppImage from '@/components/AppImage';
 import SaleCorrections from '@/components/SaleCorrections';
 import ScanPackModal from '@/components/ScanPackModal';
+import BatchPicker from '@/components/BatchPicker';
 import {
-  lineLabel,
-  scanProgress,
-  scannedBatches,
-  scannedCount,
   deliveryItemsFor,
-  formatExpiry,
-  isFullyScanned,
+  fitToStock,
+  overStock,
   packableItems,
+  pickProgress,
+  pickedBatches,
+  pickedCount,
   type PackBatches,
-  type ScanCounts,
+  type Picks,
 } from '@/(utils)/packScan';
 import { getPackBatches } from '@/(services)/api/barcode';
 
@@ -134,9 +136,10 @@ export default function SellDetailPage() {
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [deliverySuccess, setDeliverySuccess] = useState(false);
-  // Units scanned per line and batch while packing
-  const [scanCounts, setScanCounts] = useState<ScanCounts>({});
+  // Quantity per line and batch, picked by a scan or by hand
+  const [picks, setPicks] = useState<Picks>({});
   const [showScanner, setShowScanner] = useState(false);
+  const [checkingStock, setCheckingStock] = useState(false);
 
   // TanStack Query for fetching sell details
   const {
@@ -157,19 +160,21 @@ export default function SellDetailPage() {
   });
 
   const sell = sellData?.sells?.[0];
-  // Every sale (online and shop) is packed by scanning every unit; the
-  // server checks it too
-  const scanRequired = !!sell;
+  const deliverable =
+    sell?.saleStatus === 'APPROVED' || sell?.saleStatus === 'PARTIALLY_DELIVERED';
 
-  // The batches each line can be packed from; a scan picks one of them
+  // The batches each line can be delivered from, with the shop's stock
   const {
     data: packBatches = {},
     error: batchesError,
+    isLoading: batchesLoading,
     refetch: refetchBatches,
   } = useQuery({
     queryKey: ['packBatches', sellId],
     queryFn: () => getPackBatches(sellId!),
     enabled: !!sellId,
+    // Shop stock: always the current quantity, never the app's 5 minute cache
+    staleTime: 0,
   });
 
   const reloadBatches = async (): Promise<PackBatches> => {
@@ -186,7 +191,7 @@ export default function SellDetailPage() {
       setShowConfirmModal(false);
       setDeliverySuccess(true);
       setShowSuccessModal(true);
-      setScanCounts({});
+      setPicks({});
     },
     onError: (error: Error) => {
       // e.g. "already delivered" / "changed by another request" / insufficient stock:
@@ -202,7 +207,7 @@ export default function SellDetailPage() {
     },
   });
 
-  const deliveryProcessing = partialDeliveryMutation.isPending;
+  const deliveryProcessing = partialDeliveryMutation.isPending || checkingStock;
 
   useEffect(() => {
     if (sellError) {
@@ -227,42 +232,50 @@ export default function SellDetailPage() {
     router.back();
   };
 
-  // Every line whose units are all scanned, with its batches
   const prepareDeliveryData = (): DeliveryData | null => {
-    const items = deliveryItemsFor(sell?.items || [], packBatches, scanCounts);
+    const items = deliveryItemsFor(sell?.items || [], picks);
     return items.length > 0 ? { items } : null;
   };
 
-  const handleSubmitDelivery = () => {
-    if (!sellId || partialDeliveryMutation.isPending) return;
+  const handleSubmitDelivery = async () => {
+    if (!sellId || deliveryProcessing) return;
     
     const deliveryData = prepareDeliveryData();
     if (!deliveryData) {
       Alert.alert(
-        'Scan the items first',
-        'Scan the batch label of every item you pack. The batch is filled in by the scan.',
-        [
-          { text: 'Scan now', onPress: () => setShowScanner(true) },
-          { text: 'Cancel', style: 'cancel' },
-        ]
+        'Choose the batches first',
+        'Scan the batch label, or tap a batch of the item and enter the quantity.'
       );
       return;
     }
 
-    const notReady = packableItems(sell?.items || [])
-      .filter(item => !isFullyScanned(item, scanCounts))
-      .map(item => `• ${lineLabel(item)}: ${scannedCount(scanCounts, item.id)} of ${item.quantity} scanned`);
-    if (notReady.length > 0) {
-      Alert.alert(
-        'Some items are not fully scanned',
-        `These stay pending:\n\n${notReady.join('\n')}`,
-        [
-          { text: 'Keep scanning', onPress: () => setShowScanner(true) },
-          { text: 'Deliver the rest', onPress: () => setShowConfirmModal(true) },
-          { text: 'Cancel', style: 'cancel' },
-        ]
-      );
+    // The stock may have changed since the batches were picked: never submit more of a batch
+    // than the shop has now (the server refuses it too)
+    setCheckingStock(true);
+    try {
+      const fresh = await reloadBatches();
+      const over = overStock(sell?.items || [], fresh, picks, packBatches);
+      if (over.length > 0) {
+        Alert.alert(
+          'Not enough stock in the shop',
+          over
+            .map(b => `• ${b.label}, batch ${b.batchNumber}: ${b.picked} chosen, only ${b.available} in the shop`)
+            .join('\n'),
+          [
+            {
+              text: 'Lower to shop stock',
+              onPress: () => setPicks(fitToStock(sell?.items || [], fresh, picks)),
+            },
+            { text: 'Cancel', style: 'cancel' },
+          ]
+        );
+        return;
+      }
+    } catch (error: any) {
+      Alert.alert('Could not check the stock', error?.message || 'Try again.');
       return;
+    } finally {
+      setCheckingStock(false);
     }
 
     setShowConfirmModal(true);
@@ -333,7 +346,7 @@ export default function SellDetailPage() {
           <Ionicons name="receipt-outline" size={26} color={C.accent} />
         </YStack>
         <Text fontSize={16} fontWeight="600" color={C.text} textAlign="center">
-          Loading sale details...
+          {sellError?.message || 'Sale not found'}
         </Text>
         <Button {...primaryBtn} onPress={handleGoBack}>
           <Text color="white" fontWeight="700">Go Back</Text>
@@ -372,9 +385,14 @@ export default function SellDetailPage() {
       </XStack>
 
       {/* Content */}
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
       <ScrollView
         flex={1}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: 16 }}
       >
         <YStack gap={12}>
@@ -417,8 +435,8 @@ export default function SellDetailPage() {
           </SectionCard>
 
           {/* Scan check card (items still to pack) */}
-          {scanRequired && sell.items?.some(item => item.itemSaleStatus === 'PENDING') ? (() => {
-            const progress = scanProgress(sell.items || [], scanCounts);
+          {deliverable && packableItems(sell.items).length > 0 ? (() => {
+            const progress = pickProgress(sell.items || [], picks);
             return (
               <SectionCard gap={10}>
                 <XStack alignItems="center" gap={10}>
@@ -438,23 +456,23 @@ export default function SellDetailPage() {
                   </YStack>
                   <YStack flex={1}>
                     <Text color={C.text} fontSize={16} fontWeight="700">
-                      {sell.source === 'ECOMMERCE' ? 'Online order: scan to pack' : 'Scan to pack'}
+                      {sell.source === 'ECOMMERCE' ? 'Online order: choose batches' : 'Choose batches'}
                     </Text>
                     <Text color={progress.complete ? C.success : C.muted} fontSize={13}>
                       {progress.complete
-                        ? 'All items scanned. You can submit the delivery.'
-                        : `${progress.scanned} of ${progress.needed} items scanned. Wrong items are refused.`}
+                        ? 'Everything is chosen. You can submit the delivery.'
+                        : `${progress.picked} of ${progress.needed} chosen. Scan a batch label, or tap a batch below.`}
                     </Text>
                   </YStack>
                 </XStack>
                 <Button
                   size="$4"
-                  {...primaryBtn}
+                  {...secondaryBtn}
                   onPress={() => setShowScanner(true)}
-                  icon={<Ionicons name="scan-outline" size={18} color="white" />}
+                  icon={<Ionicons name="scan-outline" size={18} color={C.accent} />}
                 >
-                  <Text color="white" fontWeight="700" fontSize={15}>
-                    {progress.scanned > 0 ? 'Continue scanning' : 'Scan items'}
+                  <Text color={C.text} fontWeight="700" fontSize={15}>
+                    Scan (optional)
                   </Text>
                 </Button>
               </SectionCard>
@@ -467,10 +485,9 @@ export default function SellDetailPage() {
               Order Items ({sell.items?.length || 0})
             </Text>
             {sell.items?.map((item) => {
-              const pickedBatches = scannedBatches(item.id, packBatches, scanCounts);
-              const scanned = scannedCount(scanCounts, item.id);
-              const fullyScanned = scanned >= item.quantity;
-              const firstBatch = packBatches[item.id]?.[0];
+              const picked = pickedCount(picks, item.id);
+              const complete = picked >= item.quantity;
+              const canPick = deliverable && item.itemSaleStatus === 'PENDING';
               const subLabel = getSubProductLabel(item);
 
               return (
@@ -523,64 +540,60 @@ export default function SellDetailPage() {
                     </Text>
                   </XStack>
 
-                  {/* Scan check */}
-                  {scanRequired && item.itemSaleStatus === 'PENDING' ? (
+                  {/* Chosen so far */}
+                  {canPick ? (
                     <XStack justifyContent="space-between" alignItems="center">
                       <XStack alignItems="center" gap={6}>
                         <Ionicons
-                          name={fullyScanned ? 'checkmark-circle' : 'barcode-outline'}
+                          name={complete ? 'checkmark-circle' : 'cube-outline'}
                           size={16}
-                          color={fullyScanned ? C.success : C.label}
+                          color={complete ? C.success : C.label}
                         />
-                        <Text fontSize={13} color={C.label} fontWeight="600">Scanned</Text>
+                        <Text fontSize={13} color={C.label} fontWeight="600">To deliver</Text>
                       </XStack>
                       <Text
                         fontSize={13}
                         fontWeight="700"
-                        color={fullyScanned ? C.success : C.label}
+                        color={complete ? C.success : C.label}
                       >
-                        {scanned}/{item.quantity}
+                        {picked}/{item.quantity}
                       </Text>
                     </XStack>
                   ) : null}
 
-                  {/* Batches, filled in by the scans */}
-                  {item.itemSaleStatus === 'PENDING' ? (
+                  {/* Batches to deliver from */}
+                  {canPick ? (
                     <YStack gap={8} borderTopWidth={1} borderTopColor={C.border} paddingTop={10}>
-                      {pickedBatches.length > 0 ? (
-                        pickedBatches.map((batch) => (
-                          <XStack
-                            key={batch.batchId}
-                            justifyContent="space-between"
-                            alignItems="center"
-                            backgroundColor={C.subtle}
-                            borderWidth={1}
-                            borderColor={C.border}
-                            borderRadius={8}
-                            paddingHorizontal={10}
-                            paddingVertical={6}
-                          >
-                            <XStack alignItems="center" gap={6} flex={1}>
-                              <Ionicons name="cube-outline" size={14} color={C.muted} />
-                              <Text fontSize={12} fontWeight="600" color={C.text}>
-                                Batch {batch.batchNumber}
-                              </Text>
-                            </XStack>
-                            <Text fontSize={12} color={C.muted}>
-                              {batch.quantity} units
-                            </Text>
-                          </XStack>
-                        ))
-                      ) : (
-                        <Text fontSize={12} color={C.muted}>
-                          {batchesError
-                            ? 'Could not load the batches. Tap Refresh below.'
-                            : firstBatch
-                              ? `Take first: batch ${firstBatch.batchNumber} (${formatExpiry(firstBatch.expiryDate)})`
-                              : 'No stock of this item in the shop'}
+                      <Text fontSize={13} fontWeight="600" color={C.label}>
+                        Batches in {item.shop?.name || 'the shop'}
+                      </Text>
+                      {batchesError ? (
+                        <Text fontSize={12} color={C.danger}>
+                          Could not load the batches. Tap Refresh below.
                         </Text>
+                      ) : batchesLoading ? (
+                        <Spinner size="small" color={C.accent} />
+                      ) : (
+                        <BatchPicker
+                          item={item}
+                          items={sell.items || []}
+                          batches={packBatches}
+                          picks={picks}
+                          onPicksChange={setPicks}
+                          disabled={deliveryProcessing}
+                        />
                       )}
                     </YStack>
+                  ) : null}
+
+                  {/* Batches it was delivered from */}
+                  {item.itemSaleStatus === 'DELIVERED' && item.batches?.length > 0 ? (
+                    <Text fontSize={12} color={C.muted}>
+                      Delivered from:{' '}
+                      {item.batches
+                        .map(b => `${b.batch?.batchNumber || 'batch'} (${b.quantity})`)
+                        .join(', ')}
+                    </Text>
                   ) : null}
                 </YStack>
               );
@@ -642,8 +655,8 @@ export default function SellDetailPage() {
                   </Text>
                   <Text color={C.muted} fontSize={13}>
                     {sell.saleStatus === 'PARTIALLY_DELIVERED'
-                      ? 'Some items are still pending. Scan them, then submit for delivery.'
-                      : 'Scan the batch label of every item, then submit for delivery.'}
+                      ? 'Some items are still pending. Choose their batches, then submit.'
+                      : 'Choose the batches and quantities, then submit. Less than ordered stays pending.'}
                   </Text>
                 </YStack>
               </XStack>
@@ -691,6 +704,7 @@ export default function SellDetailPage() {
           </XStack>
         </YStack>
       </ScrollView>
+      </KeyboardAvoidingView>
 
       {/* Confirmation Modal */}
       <RNModal
@@ -732,22 +746,38 @@ export default function SellDetailPage() {
                 </YStack>
                 {/* Items included in this delivery */}
                 <YStack gap={6} borderWidth={1} borderColor={C.border} borderRadius={12} padding={12}>
-                  {sell.items
-                    ?.filter(item => isFullyScanned(item, scanCounts))
+                  {packableItems(sell.items)
+                    .filter(item => pickedCount(picks, item.id) > 0)
                     .map(item => {
                       const subLabel = getSubProductLabel(item);
+                      const picked = pickedCount(picks, item.id);
                       return (
-                        <XStack key={item.id} justifyContent="space-between" gap={8}>
-                          <Text flex={1} fontSize={13} color={C.text} numberOfLines={2}>
-                            {getProductName(item)}
-                            {subLabel ? ` — ${subLabel}` : ''}
+                        <YStack key={item.id} gap={2}>
+                          <XStack justifyContent="space-between" gap={8}>
+                            <Text flex={1} fontSize={13} color={C.text} numberOfLines={2}>
+                              {getProductName(item)}
+                              {subLabel ? ` — ${subLabel}` : ''}
+                            </Text>
+                            <Text fontSize={13} fontWeight="700" color={C.accent}>
+                              {picked}/{item.quantity}
+                            </Text>
+                          </XStack>
+                          <Text fontSize={12} color={C.muted}>
+                            {pickedBatches(item.id, packBatches, picks)
+                              .map(b => `Batch ${b.batchNumber}: ${b.quantity}`)
+                              .join(', ')}
                           </Text>
-                          <Text fontSize={13} fontWeight="700" color={C.accent}>
-                            {scannedCount(scanCounts, item.id)}/{item.quantity}
-                          </Text>
-                        </XStack>
+                        </YStack>
                       );
                     })}
+                  {(() => {
+                    const progress = pickProgress(sell.items || [], picks);
+                    return progress.complete ? null : (
+                      <Text fontSize={13} fontWeight="600" color="#92400E">
+                        Partial delivery: {progress.needed - progress.picked} units stay pending
+                      </Text>
+                    );
+                  })()}
                 </YStack>
                 <XStack gap={12} marginTop={4}>
                   <Button
@@ -831,15 +861,15 @@ export default function SellDetailPage() {
           </View>
         </TouchableWithoutFeedback>
       </RNModal>
-      {scanRequired && sell ? (
+      {deliverable ? (
         <ScanPackModal
           visible={showScanner}
           onClose={() => setShowScanner(false)}
           items={sell.items || []}
           batches={packBatches}
           reloadBatches={reloadBatches}
-          counts={scanCounts}
-          onCountsChange={setScanCounts}
+          picks={picks}
+          onPicksChange={setPicks}
           orderLabel={sell.externalOrderNumber ? `Order ${sell.externalOrderNumber}` : sell.invoiceNo}
         />
       ) : null}

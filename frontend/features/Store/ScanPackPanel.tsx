@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Circle, MinusCircle, ScanBarcode, XCircle } from 'lucide-react';
+import { CheckCircle2, Circle, ScanBarcode, XCircle } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import type { ISellItem } from '@/models/Sell';
 import {
@@ -9,15 +9,14 @@ import {
   formatExpiry,
   lineLabel,
   packableItems,
+  pickProgress,
+  pickedCount,
   refusedMessage,
-  removeScan,
-  scannedBatches,
-  scannedCount,
-  scanProgress,
   type PackBatches,
-  type ScanCounts
+  type Picks
 } from '@/lib/packScan';
 import { lookupBarcode } from '@/service/barcode';
+import BatchPicker from './BatchPicker';
 
 type Feedback = {
   tone: 'ok' | 'warn' | 'bad';
@@ -59,44 +58,47 @@ interface Props {
   batches: PackBatches;
   /** Load the batches again (stock may have just arrived) */
   reloadBatches: () => Promise<PackBatches>;
-  counts: ScanCounts;
-  onCountsChange: (counts: ScanCounts) => void;
+  picks: Picks;
+  onPicksChange: (picks: Picks) => void;
+  disabled?: boolean;
 }
 
 /**
- * Packing a sale: scan the batch label of every unit with a USB / Bluetooth
- * scanner (it types the code and presses Enter). Wrong items are refused.
+ * Choosing what to deliver: tick a batch of each item, or scan its label with
+ * a USB / Bluetooth scanner (it types the code and presses Enter), then change
+ * the quantity if needed. Scanning is optional; wrong items are refused.
  */
 export default function ScanPackPanel({
   items,
   batches,
   reloadBatches,
-  counts,
-  onCountsChange
+  picks,
+  onPicksChange,
+  disabled
 }: Props) {
   const [typed, setTyped] = useState('');
   const [feedback, setFeedback] = useState<Feedback>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  // Latest counts for a scan that arrives before the next render
-  const countsRef = useRef(counts);
+  // Latest picks for a scan that arrives before the next render
+  const picksRef = useRef(picks);
   useEffect(() => {
-    countsRef.current = counts;
-  }, [counts]);
+    picksRef.current = picks;
+  }, [picks]);
 
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
 
   const lines = packableItems(items);
-  const progress = scanProgress(items, counts);
+  const progress = pickProgress(items, picks);
 
   const handleCode = async (raw: string) => {
     const code = raw.trim();
     if (!code) return;
-    let { counts: next, result } = applyScan(
+    let { picks: next, result } = applyScan(
       items,
       batches,
-      countsRef.current,
+      picksRef.current,
       code
     );
     if (result.kind === 'not-in-order' || result.kind === 'no-stock') {
@@ -104,10 +106,10 @@ export default function ScanPackPanel({
       setFeedback({ tone: 'warn', title: 'Checking the barcode…' });
       try {
         const fresh = await reloadBatches();
-        ({ counts: next, result } = applyScan(
+        ({ picks: next, result } = applyScan(
           items,
           fresh,
-          countsRef.current,
+          picksRef.current,
           code
         ));
       } catch {
@@ -115,10 +117,10 @@ export default function ScanPackPanel({
       }
     }
     if (result.kind === 'ok') {
-      countsRef.current = next;
-      onCountsChange(next);
+      picksRef.current = next;
+      onPicksChange(next);
       beep(true);
-      const progress = `Batch ${result.batchNumber} · ${result.scanned} of ${result.needed} scanned`;
+      const progress = `Batch ${result.batchNumber}: ${result.quantity} of ${result.needed}. Change the quantity below if needed`;
       setFeedback(
         result.sooner
           ? {
@@ -130,12 +132,21 @@ export default function ScanPackPanel({
       );
       return;
     }
+    if (result.kind === 'already') {
+      beep(true);
+      setFeedback({
+        tone: 'ok',
+        title: `✓ ${result.label}`,
+        detail: `Batch ${result.batchNumber} is already chosen: ${result.quantity}. Change the quantity below if needed.`
+      });
+      return;
+    }
     beep(false);
-    if (result.kind === 'too-many') {
+    if (result.kind === 'full') {
       setFeedback({
         tone: 'bad',
-        title: 'Too many',
-        detail: `All ${result.needed} of ${result.label} are already scanned. Do not pack this one.`
+        title: 'Already full',
+        detail: `All ${result.needed} of ${result.label} are chosen. To use batch ${result.batchNumber}, lower another batch first.`
       });
       return;
     }
@@ -159,12 +170,6 @@ export default function ScanPackPanel({
     }
   };
 
-  const removeOne = (itemId: string, batchId: string) => {
-    const next = removeScan(countsRef.current, itemId, batchId);
-    countsRef.current = next;
-    onCountsChange(next);
-  };
-
   return (
     <Card
       className={
@@ -176,7 +181,7 @@ export default function ScanPackPanel({
       <CardHeader className='pb-3'>
         <CardTitle className='flex items-center gap-2 text-lg'>
           <ScanBarcode className='h-5 w-5 text-orange-500' />
-          Scan to pack
+          Choose batches to deliver
           <span
             className={`ml-auto rounded-full px-3 py-1 text-sm font-bold ${
               progress.complete
@@ -184,12 +189,13 @@ export default function ScanPackPanel({
                 : 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300'
             }`}
           >
-            {progress.scanned} / {progress.needed} scanned
+            {progress.picked} / {progress.needed} chosen
           </span>
         </CardTitle>
         <p className='text-muted-foreground text-sm'>
-          Scan the batch label of every item you put in the box. The batch is
-          filled in by the scan; wrong items are refused.
+          Tick a batch (or scan its label) and check the quantity. You can use
+          several batches for one item, or deliver less now: the rest stays
+          pending.
         </p>
       </CardHeader>
       <CardContent className='space-y-3'>
@@ -205,7 +211,7 @@ export default function ScanPackPanel({
             ref={inputRef}
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
-            placeholder='Click here, then scan a barcode'
+            placeholder='Optional: click here, then scan a batch label'
             autoComplete='off'
             className='border-input bg-background focus-visible:ring-ring w-full rounded-md border px-3 py-2.5 font-mono text-base outline-none focus-visible:ring-2'
           />
@@ -222,14 +228,13 @@ export default function ScanPackPanel({
 
         <div className='space-y-2'>
           {lines.map((item) => {
-            const scanned = scannedCount(counts, item.id);
-            const done = scanned >= item.quantity;
+            const picked = pickedCount(picks, item.id);
+            const done = picked >= item.quantity;
             const available = batches[item.id] || [];
-            const picked = scannedBatches(item.id, batches, counts);
             return (
               <div
                 key={item.id}
-                className={`flex items-center gap-3 rounded-lg border p-3 ${
+                className={`flex items-start gap-3 rounded-lg border p-3 ${
                   done ? 'border-green-300 dark:border-green-800' : ''
                 }`}
               >
@@ -242,41 +247,19 @@ export default function ScanPackPanel({
                 )}
                 <div className='min-w-0 flex-1'>
                   <p className='truncate font-semibold'>{lineLabel(item)}</p>
-                  {picked.length > 0 ? (
-                    <div className='mt-1 flex flex-wrap gap-1.5'>
-                      {picked.map((batch) => (
-                        <span
-                          key={batch.batchId}
-                          className='bg-muted inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium'
-                        >
-                          Batch {batch.batchNumber} × {batch.quantity}
-                          <button
-                            type='button'
-                            onClick={() => removeOne(item.id, batch.batchId)}
-                            title='Remove one scan'
-                            aria-label={`Remove one scan of batch ${batch.batchNumber}`}
-                            className='text-muted-foreground hover:text-foreground'
-                          >
-                            <MinusCircle className='h-4 w-4' />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  ) : available.length > 0 ? (
-                    <p className='text-muted-foreground text-xs'>
-                      Take first: batch {available[0].batchNumber} (
-                      {formatExpiry(available[0].expiryDate)})
-                    </p>
-                  ) : (
-                    <p className='text-xs text-red-600'>
-                      No stock of this item in the shop
-                    </p>
-                  )}
+                  <BatchPicker
+                    item={item}
+                    items={items}
+                    batches={batches}
+                    picks={picks}
+                    onPicksChange={onPicksChange}
+                    disabled={disabled}
+                  />
                 </div>
                 <span
                   className={`text-base font-extrabold tabular-nums ${done ? 'text-green-600' : ''}`}
                 >
-                  {scanned}/{item.quantity}
+                  {picked}/{item.quantity}
                 </span>
               </div>
             );
